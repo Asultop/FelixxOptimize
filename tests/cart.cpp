@@ -18,14 +18,51 @@ int main() {
     addons += e.category == "PRO 功能";
     if (e.reason.empty()) {
       enabled++;
-      require(!choose(e, e.modes.substr(0, e.modes.find(','))).targets.empty());
+      require(!choose(e, e.modes.empty() ? "VALUE=0"
+                                         : e.modes.substr(0, e.modes.find(',')))
+                   .targets.empty());
     }
   }
-  require(services == 740 && addons == 7 && all.size() == 960);
+  require(services == 740 && addons == 7 && all.size() == 1075);
   std::cout << enabled << " actionable catalog entries\n";
   const Option &hags = *std::find_if(
       all.begin(), all.end(), [](auto &e) { return e.id == "基础/HAGS"; });
   auto on = choose(hags, "ON"), off = choose(hags, "OFF");
+  auto option = [&](const std::string &id) -> const Option & {
+    auto i = std::find_if(all.begin(), all.end(),
+                          [&](auto &o) { return o.id == id; });
+    require(i != all.end());
+    return *i;
+  };
+  auto onState = inspect(hags, [](const Target &) -> Data { return "2"; });
+  require(onState.current == "开启");
+  auto missing = inspect(hags, [](const Target &) -> Data { return {}; });
+  require(missing.current == "未配置" && missing.matching.empty());
+  auto failed = inspect(
+      hags, [](const Target &) -> Data { throw std::runtime_error("denied"); });
+  require(!failed.error.empty());
+  auto &input = option("占位/KeyboardDataQueueSize");
+  require(input.editor == "input" &&
+          choose(input, "VALUE=0x64").targets.front().desired == Data{"100"});
+  for (auto bad : {"VALUE=-1", "VALUE=4294967296", "VALUE=1xyz", "VALUE="}) {
+    bool rejected = false;
+    try {
+      choose(input, bad);
+    } catch (const std::invalid_argument &) {
+      rejected = true;
+    }
+    require(rejected);
+  }
+  auto &delay = option("自定义/上下文菜单出现的延迟");
+  require(choose(delay, "DEFAULT").targets.at(0).desired == Data{"400"});
+  auto &gpu = option("NVIDIA/CUDA - 强制P2状态");
+  require(gpu.editor == "toggle" && inspect(gpu, [](const Target &) -> Data {
+                                      return "default/0";
+                                    }).current == "关闭");
+  require(option("NVIDIA/RTX HDR - 中灰色").editor == "input");
+  require(!option("基础/OneDrive").summary.empty());
+  for (auto &o : all)
+    require(!o.name.empty() && !o.detail.empty() && !o.function.empty());
   Cart c;
   c.put(on);
   auto first = c.review();

@@ -1,11 +1,13 @@
 #pragma once
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
 namespace felixx {
 struct Option {
-  std::string id, category, name, detail, modes, reason;
+  std::string id, category, name, detail, modes, reason, editor, summary, icon,
+      function, labels, driverId;
 };
 const std::vector<Option> &catalog();
 using Data = std::optional<std::string>;
@@ -28,6 +30,16 @@ struct Ticket {
   std::vector<Delta> changes;
 };
 Selection choose(const Option &, const std::string &mode);
+struct OptionState {
+  std::string current, raw, error;
+  std::vector<std::string> matching;
+};
+using Reader = std::function<Data(const Target &)>;
+Data readTarget(const Target &);
+OptionState inspect(const Option &, Reader reader = readTarget);
+std::vector<std::string> modesOf(const Option &);
+std::string modeLabel(const Option &, const std::string &mode);
+Data effective(const Target &, Data);
 class Cart {
 public:
   void put(Selection item);
@@ -40,5 +52,4 @@ private:
   unsigned revision_{};
   std::map<std::string, Selection> items_;
 };
-Data readTarget(const Target &);
 } // namespace felixx

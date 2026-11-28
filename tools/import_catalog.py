@@ -6,12 +6,12 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 out = Path(__file__).resolve().parents[1] / 'packages/AsulCatalog'
-metadata, commands = [], []
+metadata, commands, probes = [], [], []
 # Reviewed tweaks with declarative DWORD/string operations. Compile targets into
 # the binary. The public CLI accepts only a catalog id and a named mode.
 allowed = set('HAGS|OneDrive|Windows 11通知|交付优化|全局全屏优化（FSO）|加速 Microsoft Edge 启动和后台运行|游戏栏|游戏模式|自动更新地图|鼠标加速|Windows Copilot|Windows移动中心|Windows透明度|“开始”菜单中的提示和新应用|上下文菜单出现的延迟|任务栏菜单中的“结束任务”|加快Windows启动速度|动态照明|在任务栏上显示聊天|在任务栏时钟中显示秒|始终在任务栏显示所有图标|客户体验|小部件|开始菜单中的推荐应用|新闻与兴趣|旧照片查看器|旧电源选择菜单|显示任务视图按钮|显示最近和常用项目|桌面背景压缩|粘滞键|网站访问语言列表|聚光灯|跟踪最近打开的文档|输入反馈|隐藏最常用的应用程序|降低后台 Raw Input 事件的频率'.split('|'))
 
-allowed.update('减少视觉效果|外观|Wi-Fi感知|Windows 10风格的上下文菜单|在“创建”菜单中添加脚本和 REG 文件|锁屏|搜索中的互联网结果|文本和手写输入收集|活动记录|电源限制|LargeSystemCache|KeyboardDataQueueSize|MouseDataQueueSize|SystemResponsiveness|NetworkThrottlingIndex|Win32PrioritySeparation|锁定中断路由|8.3文件名约定|打印服务|索引|SysMain（预取，Superfetch...）'.split('|'))
+allowed.update('UWP应用程序在后台运行|全局通知|商店应用程序的自动更新|系统启动时自动更新驱动程序|减少视觉效果|外观|Wi-Fi感知|Windows 10风格的上下文菜单|在“创建”菜单中添加脚本和 REG 文件|锁屏|搜索中的互联网结果|文本和手写输入收集|活动记录|电源限制|LargeSystemCache|KeyboardDataQueueSize|MouseDataQueueSize|SystemResponsiveness|NetworkThrottlingIndex|Win32PrioritySeparation|锁定中断路由|8.3文件名约定|打印服务|索引|SysMain（预取，Superfetch...）'.split('|'))
 
 def fields(row):
     return [c.strip().strip('`') for c in row.strip('|').split('|')]
@@ -23,8 +23,22 @@ for path in sorted(root.glob('*/*/fun.md')):
     category, name = path.relative_to(root).parts[:2]
     key = category + '/' + name
     text = path.read_text('utf-8-sig').split('```', 1)[0]
-    detail = re.search(r'^## 功能说明\s*\n(.*?)(?=\n##|\Z)', text, re.M | re.S)
-    detail = ' '.join(detail[1].split()) if detail else ''
+    def field(label):
+        match=re.search(r'^\| '+re.escape(label)+r' \| (.*?) \|$',text,re.M)
+        return match[1].strip('*`') if match else ''
+    title=field('显示名称') or name
+    source_type=field('控件类型')
+    icon=field('图标') or category
+    section=re.search(r'^## 功能说明\s*\n(.*?)(?=\n##|\Z)',text,re.M|re.S)
+    simple=re.search(r'^- \*\*[^\n]*?SimpleDesc\*\*[：:]([^\n]+)',text,re.M)
+    detail=' '.join(section[1].split('**英文原文**')[0].split()) if section else ''
+    if not detail and simple: detail=simple[1].strip()
+    if not detail:
+        extra=re.search(r'^- \*\*[^\n]*?Desc\*\*[：:]([^\n]+)',text,re.M)
+        detail=extra[1].strip() if extra else ''
+    summary=simple[1].strip() if simple else detail
+    mode_labels=''
+    raw_id=''
     rows = re.findall(r'^\| \d+ \| .*$', text, re.M)
     modes = sorted(set(re.findall(r'^- \*\*([A-Z0-9_]+)（', text, re.M)))
     compiled = []
@@ -57,9 +71,10 @@ for path in sorted(root.glob('*/*/fun.md')):
                     base=16 if re.search('[a-fA-Fx]',val) or labeled and category=='占位' else 10
                     val=str(int(val,base))
                     if not 0<=int(val)<=0xffffffff: raise ValueError()
+                elif kind[1]=='REG_SZ' and name=='上下文菜单出现的延迟': val=val.split(': ')[-1]
                 elif kind[1]=='REG_BINARY': val=bytes.fromhex(val).hex()
                 by_mode.update(dict.fromkeys(found[1].split('/'),val))
-            if value_name=='Start' and name in {'打印服务','索引','SysMain（预取，Superfetch...）'}:
+            if value_name=='Start' and address.startswith('HKLM\\SYSTEM\\CurrentControlSet\\Services\\'):
                 compiled.append(('Windows 服务',address.split('\\')[-1],'SERVICE',by_mode))
             else: compiled.append((address,value_name,kind[1],by_mode))
         common = sorted(set.intersection(*(set(c[3]) for c in compiled)))
@@ -95,7 +110,34 @@ for path in sorted(root.glob('*/*/fun.md')):
     if reason and rows:
         kinds=sorted(set(re.findall(r'\(`(\w+)`\) \|', '\n'.join(rows))))
         reason+='（'+', '.join(kinds)+'）' if kinds else ''
-    metadata.append(record(key,category,name,detail or '导出中未提供说明。',','.join(modes),reason))
+    editor='toggle' if source_type=='DOUBLE' and {'ON','OFF'}<=set(modes) else 'combo'
+    function='、'.join(dict.fromkeys(re.findall(r'\(`(\w+)`\) \|','\n'.join(rows))))
+    if not reason and compiled:
+        names=list(dict.fromkeys(n or '(默认值)' for _,n,_,_ in compiled))
+        function=function+' · '+', '.join(names)
+    if source_type=='CUSTOM_VALUE' and not reason: editor='input'
+    if category=='NVIDIA':
+        raw_id=field('NVAPI 设置 ID')
+        pairs=re.findall(r'^\| (.*?) \| `(0x[0-9A-Fa-f]+)` \|$',text.split('## 调整项')[1],re.M)
+        choices=dict((v,k) for k,v in pairs)
+        modes=list(choices); mode_labels='\n'.join(choices.values());reason='';function='NVIDIA 全局驱动配置 · '+raw_id
+        editor='combo' if choices else 'input'
+        if len(choices)==2 and set(choices.values())=={'开启','关闭'}:
+            editor='toggle'; modes=['ON' if label=='开启' else 'OFF' for label in choices.values()]
+        for mode,value in zip(modes,choices): commands.append(record(key,mode,'NVIDIA DRS',raw_id,'NVDRS',str(int(value,16))))
+    elif category=='BIOS':
+        choices=re.findall(r'`([^`]+)`',next(line for line in text.splitlines() if line.startswith('| 可选值 |')))
+        modes=['ON','OFF'] if choices==['Enabled','Disabled'] else choices; editor='toggle' if modes==['ON','OFF'] else 'combo';reason='需厂商固件接口';function='AMI BIOS · '+field('BIOS 键名')
+    elif category=='清理':
+        function=field('处理器类型').replace('`','');reason='导出仅提供清理处理器名称，缺少目标清单';modes=['SELECT'];editor='action'
+    if not detail: raise ValueError('Missing description: '+key)
+    if reason:
+        for row in rows:
+            match=re.search(r'\(`(REG|REG_SZ|REG_BINARY)`\) \| `(HKLM|HKCU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER)\\([^`]+)` → `([^`]+)`',row)
+            if match:
+                kind,hive,subkey,value=match.groups();hive={'HKEY_LOCAL_MACHINE':'HKLM','HKEY_CURRENT_USER':'HKCU'}.get(hive,hive)
+                probes.append(record(key,hive+'\\'+subkey,'' if value=='/ve' else value,kind))
+    metadata.append(record(key,category,title,detail,','.join(modes),reason,editor,summary,icon,function,mode_labels,raw_id))
 
 service_ids=set()
 for line in (root/'服务/服务清单.md').read_text('utf-8').splitlines():
@@ -114,12 +156,12 @@ for line in (root/'服务/服务清单.md').read_text('utf-8').splitlines():
             commands.append(record(key,'DEFAULT','Windows 服务',name,'RESTORE_SERVICE',default[-2]))
         elif '是' in (w10,w11): reason='导出标记 Windows 10 或 11 阻止修改；仅供查阅'
         elif default in {'System(1)','Boot(0)'}: reason='启动驱动程序；仅供查阅'
-        metadata.append(record(key,'服务' ,name,f'默认启动方式 {default}。Windows 10 阻止：{w10}，Windows 11 阻止：{w11}。 {note}',modes,reason))
+        metadata.append(record(key,'服务' ,name,f'默认启动方式 {default}。Windows 10 阻止：{w10}，Windows 11 阻止：{w11}。 {note}',modes,reason,'combo',f'默认启动方式 {default}。','Service','Windows 服务启动方式','',''))
 pro=(root/'PRO功能/README.md').read_text('utf-8').split('## 2.')[1].split('## 3.')[0]
 for line in pro.splitlines():
     if line.startswith('| ') and not line.startswith(('| 功能 |','| ---')):
         name,_,desc=fields(line)
-        metadata.append(record('PRO/'+name,'PRO 功能',name,desc,'','BoosterX 在线或专属功能'))
-for filename,lines in [('options.inc',metadata),('operations.inc',commands)]:
+        metadata.append(record('PRO/'+name,'PRO 功能',name,desc,'','BoosterX 在线或专属功能','info',desc,'Cloud','BoosterX PRO','',''))
+for filename,lines in [('options.inc',metadata),('operations.inc',commands),('probes.inc',probes)]:
     (out/filename).write_text('// Generated by tools/import_catalog.py\n'+''.join(lines),encoding='utf-8',newline='\n')
 print(len(metadata),'entries;',len(commands),'mode operations')

@@ -41,8 +41,8 @@ Data service(const Target &t, const Data &change) {
   auto cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW *>(storage.data());
   if (!QueryServiceConfigW(svc.handle, cfg, size, &size))
     check(GetLastError());
-  if (!(cfg->dwServiceType & SERVICE_WIN32) ||
-      cfg->dwStartType < SERVICE_AUTO_START)
+  if (change && (!(cfg->dwServiceType & SERVICE_WIN32) ||
+                 cfg->dwStartType < SERVICE_AUTO_START))
     throw std::runtime_error("该服务的启动类型由系统管理");
   if (change) {
     auto v = std::stoul(*change);
@@ -94,12 +94,15 @@ Data task(const Target &t, const Data &change) {
   return enabled ? "Enable" : "Disable";
 }
 } // namespace
+Data nvidiaSetting(const Target &, const Data &);
 bool isSystemOption(const Target &t) {
-  return t.type == "POWER" ||
+  return t.type == "NVDRS" || t.type == "POWER" ||
          (t.type == "SERVICE" || t.type == "RESTORE_SERVICE") ||
          t.type == "TASK";
 }
 Data readSystemOption(const Target &t) {
+  if (t.type == "NVDRS")
+    return nvidiaSetting(t, {});
   if ((t.type == "SERVICE" || t.type == "RESTORE_SERVICE"))
     return service(t, {});
   if (t.type == "TASK")
@@ -115,6 +118,10 @@ Data readSystemOption(const Target &t) {
   return text;
 }
 void writeSystemOption(const Target &t, const Data &value) {
+  if (t.type == "NVDRS") {
+    nvidiaSetting(t, value);
+    return;
+  }
   if (!value)
     throw std::invalid_argument("缺少系统选项目标值");
   if ((t.type == "SERVICE" || t.type == "RESTORE_SERVICE")) {

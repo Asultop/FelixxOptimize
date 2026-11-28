@@ -9,3 +9,10 @@ add_library(AsulCatalog STATIC AsulCatalog/Catalog.cpp AsulCatalog/SystemOptions
 target_compile_features(AsulCatalog PUBLIC cxx_std_17)
 target_include_directories(AsulCatalog PUBLIC AsulCatalog)
 target_link_libraries(AsulCatalog PRIVATE advapi32 ktmw32 powrprof ole32 oleaut32 taskschd)
+# NVAPI is loaded by NVIDIA's import library only when a driver setting is used.
+FetchContent_Declare(nvapi GIT_REPOSITORY https://github.com/NVIDIA/nvapi.git
+  GIT_TAG 51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e)
+FetchContent_MakeAvailable(nvapi)
+target_include_directories(AsulCatalog PRIVATE "${nvapi_SOURCE_DIR}")
+target_sources(AsulCatalog PRIVATE AsulCatalog/Nvidia.cpp AsulCatalog/OptionState.cpp)
+target_link_libraries(AsulCatalog PRIVATE "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib")

@@ -1,5 +1,6 @@
 #include "Catalog.h"
 #include "Icons.h"
+#include "OptimizationView.h"
 #include "Profiles.h"
 #include "eui_neo.h"
 #include <AsulRegistryManager/PerfOptions.h>
@@ -71,11 +72,12 @@ struct State {
   int tab = flag(L"--viewer") ? 1 : 0;
   Cart cart;
   std::weak_ptr<Ticket> reviewing;
-  std::string status, category = "基础", selected, filter;
-  int page = 0, profile = 0, setting = 0, choice = 0;
+  std::string status;
+  unsigned revision = 0;
+  int profile = 0, setting = 0, choice = 0;
   bool individual = false;
-  eui::Signal<std::string> query, imageName;
-  eui::Signal<float> appOffset{0}, detailOffset{0};
+  eui::Signal<std::string> imageName;
+  eui::Signal<float> appOffset{0};
   std::vector<ImageRow> apps;
   bool scanned = false;
   std::shared_ptr<eui::ImageStream> brand = brandIcon();
@@ -113,6 +115,77 @@ Target policy(asul::Setting s, asul::Value v) {
   return {"HKLM\\" + d.key, d.name, "REG",
           v ? Data{std::to_string(*v)} : Data{}};
 }
+// Format only the immutable values that will be checked again at confirmation.
+std::vector<std::string> reviewLines(const Ticket &ticket) {
+  auto snapshot = [&](const Target &target) -> Data {
+    for (auto &change : ticket.changes)
+      if (!_wcsicmp(std::filesystem::u8path(change.target.path).c_str(),
+                    std::filesystem::u8path(target.path).c_str()) &&
+          !_wcsicmp(std::filesystem::u8path(change.target.name).c_str(),
+                    std::filesystem::u8path(target.name).c_str()))
+        return change.before;
+    throw std::out_of_range("该目标不在核对快照中");
+  };
+  std::vector<std::string> lines;
+  auto add = [&](const std::string &title, const std::string &before,
+                 const std::string &after) {
+    lines.push_back(title + "：" + before + " → " + after);
+  };
+  for (auto &item : ticket.items) {
+    auto option = std::find_if(catalog().begin(), catalog().end(),
+                               [&](auto &o) { return o.id == item.id; });
+    if (option != catalog().end()) {
+      if (!item.referenceOnly.empty()) {
+        add(item.title, "仅预演", modeLabel(*option, item.mode));
+        continue;
+      }
+      auto before = inspect(*option, snapshot);
+      auto previous = before.current;
+      if (!before.error.empty())
+        previous = item.targets.size() == 1
+                       ? display(effective(item.targets.front(),
+                                           snapshot(item.targets.front())))
+                       : "自定义配置";
+      auto next = option->editor == "input"
+                      ? display(item.targets.front().desired)
+                      : modeLabel(*option, item.mode);
+      add(item.title, previous, next);
+      continue;
+    }
+    for (auto &t : item.targets) {
+      auto before = snapshot(t);
+      if (item.id.rfind("ifeo/", 0) == 0) {
+        auto level = [](const Data &value) -> std::string {
+          if (!value)
+            return "默认";
+          if (*value == "1")
+            return "低";
+          if (*value == "2")
+            return "中";
+          if (*value == "3")
+            return "高";
+          return *value;
+        };
+        add(item.title, level(before), level(t.desired));
+        continue;
+      }
+      for (auto setting : asul::list()) {
+        auto &entry = asul::describe(setting);
+        if (t.name != entry.name || t.path != "HKLM\\" + entry.key)
+          continue;
+        auto valueLabel = [&](const Data &value) {
+          for (auto &choice : entry.choices)
+            if (value == Data{std::to_string(choice.value)})
+              return choice.label;
+          return display(value);
+        };
+        add(entry.displayName, valueLabel(before), valueLabel(t.desired));
+        break;
+      }
+    }
+  }
+  return lines;
+}
 HWND reviewWindow() {
   HWND result{};
   EnumWindows(
@@ -143,6 +216,7 @@ void review(State &s) {
       return;
     }
     auto ticket = std::make_shared<Ticket>(s.cart.review());
+    auto lines = reviewLines(*ticket);
     s.reviewing = ticket;
     openWindow(
         DslWindowConfig{}
@@ -150,22 +224,27 @@ void review(State &s) {
             .pageId("review")
             .logicalWindowSize(720, 510)
             .modal(false),
-        [&s, ticket](eui::Ui &ui, const eui::Screen &screen) {
+        [&s, ticket, lines = std::move(lines)](eui::Ui &ui,
+                                               const eui::Screen &screen) {
           background(ui, screen);
           auto &offset = ui.state<eui::Signal<float>>("offset");
           auto &error = ui.state<std::string>("error");
-          const auto w = screen.width - 48,
-                     h = std::max(100.f, screen.height - 121);
+          const float w = screen.width - 48, top = 89, footer = 65;
+          const float h = std::max(1.f, screen.height - top - footer);
+          constexpr float rowHeight = 48.f;
+          const float maxOffset =
+              std::max(0.f, static_cast<float>(lines.size()) * rowHeight - h);
+          const bool atBottom = offset.get() >= maxOffset - .5f;
           label(ui, "title", s.dry ? "核对模拟调整" : "核对调整", 24, 18, w, 38,
                 26, theme.text);
           label(ui, "hint",
-                error.empty() ? "共 " + std::to_string(ticket->items.size()) +
-                                    " 项，滚动到底部后确认。"
+                error.empty() ? "共 " + std::to_string(lines.size()) + " 项"
                               : error,
-                24, 62, w, 46, 15, muted);
+                24, 58, w, 30, 14, muted);
           std::function<void()> confirm = [&s, ticket, &error] {
             try {
               s.cart.confirm(*ticket, s.dry);
+              ++s.revision;
               s.status =
                   s.dry ? "模拟完成，已核对所选调整。" : "所选调整已应用。";
               if (!s.dry)
@@ -175,203 +254,61 @@ void review(State &s) {
               s.status = error = e.what();
             }
           };
-          components::scrollView(ui, "receipt")
-              .position(24, 106)
+          components::virtualList(ui, "receipt")
+              .position(24, top)
               .size(w, h)
               .theme(theme)
               .bind(offset)
-              .content([&](eui::Ui &pane, float width, float) {
-                int i = 0;
-                for (auto &item : ticket->items) {
-                  pane.text("item" + std::to_string(i++))
-                      .size(width, 40)
-                      .text(item.title + "   ·   " + item.mode +
-                            (item.referenceOnly.empty() ? "" : "   （仅预演）"))
-                      .fontSize(16)
-                      .color(theme.primary)
-                      .build();
-                }
-                for (auto &d : ticket->changes) {
-                  auto id = "op" + std::to_string(i++);
-                  pane.stack(id)
-                      .size(width, 92)
-                      .clip()
-                      .content([&] {
-                        label(pane, id + "key",
-                              d.target.path + "  /  " + d.target.name, 4, 3,
-                              width - 8, 52, 13, muted);
-                        label(pane, id + "change",
-                              display(d.before) + "   →   " +
-                                  display(d.target.desired),
-                              4, 56, width - 8, 34, 16, theme.text);
-                      })
-                      .build();
-                }
-                pane.stack("review.actions")
-                    .size(width, 52)
-                    .content([&] {
-                      btn(pane, "cancel", "取消", width - 190, 8, 84,
-                          [] { closeReview(); });
-                      btn(pane, "confirm", "确定", width - 92, 8, 90, confirm,
-                          true);
-                    })
+              .composeOnScrollOffsetChange(true)
+              .itemCount(lines.size())
+              .rowHeight(rowHeight)
+              .row([&](auto &pane, const std::string &id, int64_t i,
+                       float width, float) {
+                constexpr float inset = 14, gap = 6;
+                pane.rect(id + ".card")
+                    .position(1, 1)
+                    .size(width - 2, rowHeight - gap)
+                    .radius(8)
+                    .color(theme.surface)
+                    .border(1, theme.border)
+                    .build();
+                pane.text(id + ".line")
+                    .position(inset, 1)
+                    .size(width - 2 * inset, rowHeight - gap)
+                    .maxWidth(width - 2 * inset)
+                    .wrap(true)
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .fontSize(16)
+                    .color(theme.text)
+                    .text(lines.at(i))
                     .build();
               })
               .build();
+          if (!atBottom)
+            ui.rect("footer.fade")
+                .position(24, top + h - 24)
+                .size(w - 14, 24)
+                .gradient(components::theme::withAlpha(theme.background, 0.f),
+                          theme.background)
+                .build();
+          ui.rect("footer.bg")
+              .position(0, top + h)
+              .size(screen.width, footer)
+              .color(theme.surface)
+              .build();
+          if (atBottom) {
+            btn(ui, "cancel", "取消", screen.width - 212, top + h + 14, 84,
+                [] { closeReview(); });
+            btn(ui, "confirm", "确定", screen.width - 118, top + h + 14, 94,
+                confirm, true);
+          } else {
+            label(ui, "footer.hint", "滚动到底部后确认", 24, top + h + 20, w,
+                  28, 14, muted);
+          }
         });
   } catch (const std::exception &e) {
     s.status = e.what();
   }
-}
-std::vector<std::string> split(const std::string &list) {
-  std::istringstream in(list);
-  std::vector<std::string> out;
-  std::string val;
-  while (std::getline(in, val, ','))
-    out.push_back(val);
-  return out;
-}
-void options(eui::Ui &ui, State &s, float x, float w, float h) {
-  const auto &entries = catalog();
-  static const auto categories = [] {
-    std::set<std::string> g;
-    for (auto &e : catalog())
-      g.insert(e.category);
-    std::vector<std::string> v{"全部"};
-    v.insert(v.end(), g.begin(), g.end());
-    return v;
-  }();
-  components::dropdown(ui, "category")
-      .position(x, 112)
-      .size(156, 38)
-      .theme(theme)
-      .itemHeight(27)
-      .items(categories)
-      .selected(
-          int(std::find(categories.begin(), categories.end(), s.category) -
-              categories.begin()))
-      .onChange([&s](int i) {
-        s.category = categories.at(i);
-        s.selected.clear();
-        s.detailOffset.set(0);
-        s.page = 0;
-      })
-      .build();
-  components::input(ui, "search")
-      .position(x + 168, 112)
-      .size(w - 168, 38)
-      .theme(theme)
-      .bind(s.query)
-      .placeholder("搜索名称或服务")
-      .build();
-  const auto search = s.query.get();
-  if (s.filter != search) {
-    s.page = 0;
-    s.selected.clear();
-    s.filter = search;
-  }
-  std::vector<const Option *> matches;
-  const Option *selected = nullptr;
-  for (auto &e : entries)
-    if ((s.category == "全部" || e.category == s.category) &&
-        (search.empty() || e.id.find(search) != std::string::npos)) {
-      matches.push_back(&e);
-      if (e.id == s.selected)
-        selected = &e;
-    }
-  if (!selected && !matches.empty())
-    selected = matches.front();
-  int limit = std::max(1, int((h - 252) / 43));
-  int pages = std::max(1, int((matches.size() + limit - 1) / limit));
-  s.page = std::clamp(s.page, 0, pages - 1);
-  const float left = w * .44f, right = x + left + 20, rw = w - left - 20;
-  for (int i = s.page * limit;
-       i < std::min(int(matches.size()), (s.page + 1) * limit); ++i) {
-    auto e = matches[i];
-    btn(
-        ui, "opt" + e->id, (s.cart.items().count(e->id) ? "✓  " : "") + e->name,
-        x, 170 + (i % limit) * 43, left,
-        [&s, e] {
-          s.selected = e->id;
-          s.detailOffset.set(0);
-        },
-        e == selected);
-  }
-  btn(
-      ui, "prev", "上一页", x, h - 80, 82,
-      [&s, matches, limit] {
-        --s.page;
-        s.selected = matches.at(s.page * limit)->id;
-        s.detailOffset.set(0);
-      },
-      false, !s.page);
-  btn(
-      ui, "next", "下一页", x + 90, h - 80, 82,
-      [&s, matches, limit] {
-        ++s.page;
-        s.selected = matches.at(s.page * limit)->id;
-        s.detailOffset.set(0);
-      },
-      false, s.page + 1 == pages);
-  label(ui, "count", std::to_string(s.page + 1) + " / " + std::to_string(pages),
-        x + 182, h - 72, left - 182, 30, 14, muted);
-  if (!selected) {
-    label(ui, "none", "没有匹配的选项", right, 170, rw, 40, 18, muted);
-    return;
-  }
-  auto e = selected;
-  label(ui, "name", e->name, right, 170, rw, 64, 22, theme.text);
-  components::scrollView(ui, "detail")
-      .position(right, 240)
-      .size(rw, h - 420)
-      .theme(theme)
-      .bind(s.detailOffset)
-      .content([e](auto &pane, float width, float) {
-        pane.text("paragraph")
-            .width(width)
-            .height(core::SizeValue::wrapContent())
-            .maxWidth(width)
-            .text(e->detail)
-            .wrap(true)
-            .fontSize(16)
-            .color(theme.text)
-            .build();
-      })
-      .build();
-  auto staged = s.cart.items().find(e->id);
-  if (e->modes.empty()) {
-    label(ui, "reason",
-          e->reason + (e->modes.empty() ? "" : "\n导出模式  " + e->modes),
-          right, h - 158, rw, 96, 15, muted);
-    return;
-  }
-  label(ui, "mode", e->reason.empty() ? "选择模式" : "仅供预演 · 选择导出模式",
-        right, h - 170, rw, 26, 14, muted);
-  auto modes = split(e->modes);
-  std::vector<std::string> names{"请选择"};
-  names.insert(names.end(), modes.begin(), modes.end());
-  int index =
-      staged == s.cart.items().end()
-          ? 0
-          : int(std::find(names.begin(), names.end(), staged->second.mode) -
-                names.begin());
-  components::dropdown(ui, "mode." + e->id)
-      .position(right, h - 136)
-      .size(rw, 36)
-      .theme(theme)
-      .items(names)
-      .selected(index)
-      .openUp(true)
-      .onChange([&s, e, names](int i) {
-        if (i)
-          s.cart.put(choose(*e, names.at(i)));
-        else
-          s.cart.remove(e->id);
-      })
-      .build();
-  if (staged != s.cart.items().end())
-    btn(ui, "remove", "移出购物车", right, h - 85, rw,
-        [&s, e] { s.cart.remove(e->id); });
 }
 void applications(eui::Ui &ui, State &s, float x, float w, float h) {
   if (!s.scanned)
@@ -545,13 +482,17 @@ void templates(eui::Ui &ui, State &s, float x, float w, float h) {
 }
 } // namespace
 const DslAppConfig &dslAppConfig() {
-  static const auto c = DslAppConfig{}
-                            .title("Felixx Optimize")
-                            .logicalWindowSize(1080, 720)
-                            .minWindowSize(920, 610)
-                            .fps(30)
-                            .iconPath("")
-                            .textFont(font());
+  static const auto c =
+      DslAppConfig{}
+          .title("Felixx Optimize")
+          .logicalWindowSize(1080, 720)
+          .minWindowSize(920, 610)
+          .fps(30)
+          .iconPath("")
+          .textFont(font())
+          .iconFont(
+              (std::filesystem::u8path(font()).parent_path() / "segmdl2.ttf")
+                  .u8string());
   return c;
 }
 void compose(eui::Ui &ui, const eui::Screen &screen) {
@@ -587,7 +528,7 @@ void compose(eui::Ui &ui, const eui::Screen &screen) {
       ui, "apply", "应用 (" + std::to_string(s.cart.items().size()) + ")",
       x + w - 130, 24, 130, [&s] { review(s); }, true, s.cart.items().empty());
   if (!s.tab)
-    options(ui, s, x, w, h);
+    optimizationView(ui, s.cart, s.revision, s.status, x, w, h);
   else if (s.tab == 1)
     applications(ui, s, x, w, h);
   else

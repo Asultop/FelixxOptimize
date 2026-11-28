@@ -69,6 +69,10 @@ int wmain(int argc, wchar_t **argv) {
                                   ",\"displayName\":" + quote(e.name) +
                                   ",\"detail\":" + quote(e.detail) +
                                   ",\"category\":" + quote(e.category) +
+                                  ",\"editor\":" + quote(e.editor) +
+                                  ",\"function\":" + quote(e.function) +
+                                  ",\"summary\":" + quote(e.summary) +
+                                  ",\"choiceLabels\":" + quote(e.labels) +
                                   ",\"modes\":" + quote(e.modes) +
                                   ",\"reason\":" + quote(e.reason) + "}"
                             : e.id + "  " + e.modes + "  " + e.reason);

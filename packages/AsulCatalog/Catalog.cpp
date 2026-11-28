@@ -3,6 +3,7 @@
 #include "Catalog.h"
 #include "SystemOptions.h"
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <ktmw32.h>
 #include <stdexcept>
@@ -20,6 +21,13 @@ Selection choose(const Option &opt, const std::string &mode) {
   static const Op ops[] = {
 #include "operations.inc"
   };
+  static const auto index = [] {
+    std::map<std::pair<std::string, std::string>, std::vector<const Op *>>
+        result;
+    for (auto &op : ops)
+      result[{op.id, op.mode}].push_back(&op);
+    return result;
+  }();
   Selection item{opt.id, opt.name, mode, {}};
   if (!opt.reason.empty() && !mode.empty() &&
       mode.find(',') == std::string::npos &&
@@ -27,11 +35,40 @@ Selection choose(const Option &opt, const std::string &mode) {
     item.referenceOnly = opt.reason;
     return item;
   }
-  for (const auto &op : ops)
-    if (opt.id == op.id && mode == op.mode)
+  auto match = index.find({opt.id, mode});
+  if (match != index.end())
+    for (auto row : match->second) {
+      auto &op = *row;
       item.targets.push_back(
           {op.path, op.value, op.type,
            std::string(op.data) == "~" ? Data{} : Data{op.data}});
+    }
+  if (item.targets.empty() && opt.editor == "input" &&
+      mode.rfind("VALUE=", 0) == 0) {
+    std::string digits = mode.substr(6);
+    int base = 10;
+    if (digits.rfind("0x", 0) == 0 || digits.rfind("0X", 0) == 0) {
+      digits.erase(0, 2);
+      base = 16;
+    }
+    uint64_t n{};
+    auto r =
+        std::from_chars(digits.data(), digits.data() + digits.size(), n, base);
+    if (digits.empty() || r.ec != std::errc{} ||
+        r.ptr != digits.data() + digits.size() || n > UINT32_MAX)
+      throw std::invalid_argument(
+          "请输入 32 位无符号整数（十进制或 0x 十六进制）");
+    if (!opt.driverId.empty())
+      item.targets.push_back(
+          {"NVIDIA DRS", opt.driverId, "NVDRS", std::to_string(n)});
+    else {
+      auto defaults = choose(opt, "DEFAULT");
+      if (defaults.targets.size() != 1 || defaults.targets[0].type != "REG")
+        throw std::invalid_argument("该项不支持自定义数值");
+      item.targets = defaults.targets;
+      item.targets[0].desired = std::to_string(n);
+    }
+  }
   if (item.targets.empty())
     throw std::invalid_argument("此条目或模式没有可应用的操作");
   return item;
@@ -202,7 +239,8 @@ void Cart::confirm(const Ticket &t, bool simulate) {
           write(d.target, tx.h);
       }
       for (auto &d : t.changes) {
-        if (!isSystemOption(d.target) || d.before == d.target.desired)
+        if (!isSystemOption(d.target) ||
+            effective(d.target, d.before) == d.target.desired)
           continue;
         if (readSystemOption(d.target) != d.before)
           throw std::runtime_error("系统选项已改变：" + d.target.name);
@@ -216,7 +254,8 @@ void Cart::confirm(const Ticket &t, bool simulate) {
       for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
         auto &d = **it;
         try {
-          if (readSystemOption(d.target) != d.target.desired)
+          if (effective(d.target, readSystemOption(d.target)) !=
+              d.target.desired)
             throw std::runtime_error("值已改变");
           writeSystemOption(d.target, d.before);
         } catch (const std::exception &ex) {
