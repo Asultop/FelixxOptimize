@@ -96,6 +96,12 @@ void showDetail(const Option &o, OptionState current) {
                               {"local", "本机：" + (current.error.empty()
                                                         ? current.current
                                                         : current.error)},
+                              {"tasks",
+                               current.missingTasks
+                                   ? "本机缺少 " +
+                                         std::to_string(current.missingTasks) +
+                                         " 个任务"
+                                   : ""},
                               {"reason", o.reason}})
                        if (!line.second.empty())
                          pane.text(line.first)
@@ -158,7 +164,7 @@ void row(eui::Ui &ui, Browser &b, Cart &cart, const Option &o, float w, float y,
       })
       .build();
   bool usable = local.error.empty();
-  const std::string controlState = usable ? local.current : "无法读取";
+  const auto &controlState = local.current;
   if (o.editor == "input" && usable) {
     auto i = b.drafts.find(o.id);
     auto val =

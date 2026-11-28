@@ -149,6 +149,9 @@ std::vector<std::string> reviewLines(const Ticket &ticket) {
       auto next = option->editor == "input"
                       ? display(item.targets.front().desired)
                       : modeLabel(*option, item.mode);
+      if (before.missingTasks)
+        next +=
+            "（跳过 " + std::to_string(before.missingTasks) + " 个未安装任务）";
       add(item.title, previous, next);
       continue;
     }

@@ -39,7 +39,8 @@ int wmain(int argc, wchar_t **argv) {
   for (int i = 1; i < argc; i++)
     args.push_back(std::filesystem::path(argv[i]).u8string());
   if (std::find(args.begin(), args.end(), "--catalog") == args.end() &&
-      std::find(args.begin(), args.end(), "--option") == args.end())
+      std::find(args.begin(), args.end(), "--option") == args.end() &&
+      std::find(args.begin(), args.end(), "--inspect") == args.end())
     return asul::runCLI(argc, argv, felixx::profiles());
   bool json = false, dry = false;
   for (size_t i = 1; i < args.size(); ++i)
@@ -78,6 +79,23 @@ int wmain(int argc, wchar_t **argv) {
                                   ",\"modes\":" + quote(e.modes) +
                                   ",\"reason\":" + quote(e.reason) + "}"
                             : e.id + "  " + e.modes + "  " + e.reason);
+    } else if ((pos.size() == 1 || pos.size() == 2) && pos[0] == "--inspect") {
+      for (const auto &option : felixx::catalog()) {
+        if (pos.size() == 2 && option.id != pos[1])
+          continue;
+        auto state = felixx::inspect(option);
+        rows.push_back(
+            json ? "{\"id\":" + quote(option.id) +
+                       ",\"current\":" + quote(state.current) + ",\"error\":" +
+                       quote(state.error) + ",\"missingTasks\":" +
+                       std::to_string(state.missingTasks) + "}"
+                 : option.id + "  " + state.current +
+                       (state.error.empty() || state.error == state.current
+                            ? ""
+                            : "  " + state.error));
+      }
+      if (rows.empty())
+        throw std::invalid_argument("Unknown catalog id");
     } else if (pos.size() == 3 && pos[0] == "--option") {
       auto &list = felixx::catalog();
       auto it = std::find_if(list.begin(), list.end(),
@@ -91,7 +109,14 @@ int wmain(int argc, wchar_t **argv) {
         rows.push_back(
             json ? "{\"executable\":false,\"reason\":" + quote(it->reason) + "}"
                  : it->reason);
-      for (auto &c : t.changes)
+      for (auto &c : t.changes) {
+        if (c.missingTask()) {
+          rows.push_back(json ? "{\"name\":" + quote(c.target.name) +
+                                    ",\"executable\":false,\"reason\":"
+                                    "\"本机未安装计划任务\"}"
+                              : c.target.name + "  未安装，跳过");
+          continue;
+        }
         rows.push_back(json ? "{\"path\":" + quote(c.target.path) +
                                   ",\"name\":" + quote(c.target.name) +
                                   ",\"before\":" + value(c.before) +
@@ -99,10 +124,12 @@ int wmain(int argc, wchar_t **argv) {
                             : c.target.path + " / " + c.target.name + "  " +
                                   value(c.before) + " -> " +
                                   value(c.target.desired));
+      }
       cart.confirm(t, dry);
     } else
       throw std::invalid_argument(
-          "Expected --catalog or --option ID MODE [--dry-run] [--format json]");
+          "Expected --catalog, --inspect [ID] or --option ID MODE [--dry-run] "
+          "[--format json]");
     std::ostringstream out;
     if (json)
       out << "{\"ok\":true,\"dryRun\":" << (dry ? "true" : "false")

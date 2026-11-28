@@ -2,6 +2,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 namespace felixx {
@@ -18,6 +19,7 @@ struct Target {
 struct Delta {
   Target target;
   Data before;
+  bool missingTask() const { return target.type == "TASK" && !before; }
 };
 struct Selection {
   std::string id, title, mode;
@@ -30,8 +32,16 @@ struct Ticket {
   std::vector<Delta> changes;
 };
 Selection choose(const Option &, const std::string &mode);
+// A component absent from this Windows installation or graphics driver.
+struct Unavailable : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+struct ReadDenied : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 struct OptionState {
   std::string current, raw, error;
+  unsigned missingTasks = 0;
   std::vector<std::string> matching;
 };
 using Reader = std::function<Data(const Target &)>;
@@ -45,7 +55,7 @@ public:
   void put(Selection item);
   void remove(const std::string &id);
   const std::map<std::string, Selection> &items() const { return items_; }
-  Ticket review() const;
+  Ticket review(Reader reader = readTarget) const;
   void confirm(const Ticket &, bool simulate);
 
 private:

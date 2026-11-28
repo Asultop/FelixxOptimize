@@ -8,6 +8,12 @@
 namespace felixx {
 namespace {
 void nvcheck(NvAPI_Status status) {
+  if (status == NVAPI_NVIDIA_DEVICE_NOT_FOUND ||
+      status == NVAPI_LIBRARY_NOT_FOUND)
+    throw Unavailable("本机未检测到 NVIDIA 显示驱动");
+  if (status == NVAPI_SETTING_NOT_FOUND || status == NVAPI_NOT_SUPPORTED ||
+      status == NVAPI_NO_IMPLEMENTATION)
+    throw Unavailable("当前 NVIDIA 驱动未提供此设置");
   if (status != NVAPI_OK) {
     NvAPI_ShortString detail{};
     NvAPI_GetErrorMessage(status, detail);

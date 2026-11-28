@@ -90,3 +90,5 @@ NVIDIA 项通过固定版本的 NVIDIA NVAPI SDK 读取驱动基础配置文件�
 ```powershell
 .\FelixxOptimize_CLI.exe --option "占位/KeyboardDataQueueSize" VALUE=0x64 --dry-run --format json
 ```
+
+使用 `FelixxOptimize_CLI.exe --inspect "自定义/外观" --dry-run --format json` 可只读查询条目的本机状态。省略 ID 会检查整个目录。任务组允许跳过未安装的任务，预览中列明跳过的成员；整组缺失时无法应用。驱动未提供设置、服务未安装和读取权限不足分别显示具体原因。

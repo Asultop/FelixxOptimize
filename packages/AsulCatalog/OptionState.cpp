@@ -43,8 +43,11 @@ OptionState inspect(const Option &o, Reader reader) {
   std::map<std::pair<std::string, std::string>, Data> current;
   auto probe = [&](const Target &t) {
     auto [it, fresh] = current.try_emplace({t.path, t.name});
-    if (fresh)
+    if (fresh) {
       it->second = effective(t, reader(t));
+      if (t.type == "TASK" && !it->second)
+        ++state.missingTasks;
+    }
     return it->second;
   };
   try {
@@ -66,14 +69,21 @@ OptionState inspect(const Option &o, Reader reader) {
         modes = {"VALUE=0"};
       for (auto &m : modes) {
         auto plan = choose(o, m);
-        bool matches = true;
-        for (auto &t : plan.targets)
-          if (probe(t) != t.desired)
+        bool matches = true, present = false;
+        for (auto &t : plan.targets) {
+          auto value = probe(t);
+          if (t.type == "TASK" && !value)
+            continue;
+          present = true;
+          if (value != t.desired)
             matches = false;
-        if (matches)
+        }
+        if (present && matches)
           state.matching.push_back(m);
       }
     }
+    if (state.missingTasks && state.missingTasks == current.size())
+      throw Unavailable("本机未安装此计划任务");
     if (current.size() == 1)
       state.raw = current.begin()->second.value_or("");
     if (o.editor == "input" && !current.empty())
@@ -111,6 +121,11 @@ OptionState inspect(const Option &o, Reader reader) {
                                  [](auto &v) { return !v.second; });
       state.current = missing ? "未配置" : "混合配置";
     }
+  } catch (const Unavailable &e) {
+    state.error = state.current = e.what();
+  } catch (const ReadDenied &e) {
+    state.error = e.what();
+    state.current = "读取权限不足";
   } catch (const std::exception &e) {
     state.error = e.what();
     state.current = "无法读取";

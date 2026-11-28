@@ -52,6 +52,34 @@ int main() {
     }
   }
   require(grouped == 311 && fileCleaners == 21 && customCleaners == 3);
+  auto &ntfs = option("注册表/NTFS最后访问更新时间");
+  require(choose(ntfs, "OFF").targets.at(0).desired == Data{"2147483649"});
+  require(choose(ntfs, "ON").targets.at(0).desired == Data{"2147483650"});
+  auto &hdd = option("任务/与 HDD 相关的任务");
+  auto selection = choose(hdd, "OFF");
+  std::string present = selection.targets.front().name;
+  Reader partial = [&](const Target &t) -> Data {
+    return t.name == present ? Data{"Enable"} : Data{};
+  };
+  auto partialState = inspect(hdd, partial);
+  require(partialState.error.empty() &&
+          partialState.missingTasks + 1 == selection.targets.size());
+  require(std::find(partialState.matching.begin(), partialState.matching.end(),
+                    "ON") != partialState.matching.end());
+  Cart taskCart;
+  taskCart.put(selection);
+  auto taskTicket = taskCart.review(partial);
+  require(std::count_if(taskTicket.changes.begin(), taskTicket.changes.end(),
+                        [](auto &d) { return !d.missingTask(); }) == 1);
+  auto absentTask = [](const Target &) -> Data { return {}; };
+  require(!inspect(hdd, absentTask).error.empty());
+  bool unavailable = false;
+  try {
+    taskCart.review(absentTask);
+  } catch (const Unavailable &) {
+    unavailable = true;
+  }
+  require(unavailable);
   auto onState = inspect(hags, [](const Target &) -> Data { return "2"; });
   require(onState.current == "开启" && onState.matching.front() == "ON");
   auto missing = inspect(hags, [](const Target &) -> Data { return {}; });

@@ -31,8 +31,25 @@ Data service(const Target &t, const Data &change) {
   ServiceHandle svc{OpenServiceW(scm.handle, name.c_str(),
                                  SERVICE_QUERY_CONFIG |
                                      (change ? SERVICE_CHANGE_CONFIG : 0))};
-  if (!svc.handle)
-    check(GetLastError());
+  if (!svc.handle) {
+    const auto err = GetLastError();
+    if (err == ERROR_SERVICE_DOES_NOT_EXIST)
+      throw Unavailable("本机未安装此服务");
+    if (!change && err == ERROR_ACCESS_DENIED) {
+      // SCM can deny configuration queries even when the startup DWORD is
+      // readable.
+      DWORD value{}, bytes = sizeof(value);
+      auto key = L"SYSTEM\\CurrentControlSet\\Services\\" + name;
+      auto result = RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"Start",
+                                 RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
+                                 nullptr, &value, &bytes);
+      if (result == ERROR_SUCCESS)
+        return std::to_string(value);
+    }
+    if (!change && err == ERROR_ACCESS_DENIED)
+      throw ReadDenied("缺少服务读取权限：" + t.name);
+    check(err);
+  }
   DWORD size = 0;
   QueryServiceConfigW(svc.handle, nullptr, 0, &size);
   if (!size)
@@ -84,11 +101,21 @@ Data task(const Target &t, const Data &change) {
   auto path = std::filesystem::u8path(t.name);
   Str folder(path.parent_path().wstring()), name(path.filename().wstring());
   ComPtr<ITaskFolder> f;
-  com(scheduler->GetFolder(folder.ptr, &f));
+  auto hr = scheduler->GetFolder(folder.ptr, &f);
   ComPtr<IRegisteredTask> item;
-  com(f->GetTask(name.ptr, &item));
+  if (SUCCEEDED(hr))
+    hr = f->GetTask(name.ptr, &item);
+  if (!change && (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                  hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)))
+    return {};
+  if (!change && hr == E_ACCESSDENIED)
+    throw ReadDenied("缺少计划任务读取权限：" + t.name);
+  com(hr);
   VARIANT_BOOL enabled{};
-  com(item->get_Enabled(&enabled));
+  hr = item->get_Enabled(&enabled);
+  if (!change && hr == E_ACCESSDENIED)
+    throw ReadDenied("缺少计划任务读取权限：" + t.name);
+  com(hr);
   if (change)
     com(item->put_Enabled(*change == "Enable" ? VARIANT_TRUE : VARIANT_FALSE));
   return enabled ? "Enable" : "Disable";

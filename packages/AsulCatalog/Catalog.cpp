@@ -6,6 +6,7 @@
 #include <charconv>
 #include <filesystem>
 #include <ktmw32.h>
+#include <set>
 #include <stdexcept>
 namespace felixx {
 const std::vector<Option> &catalog() {
@@ -116,13 +117,19 @@ Data read(const Target &t, HANDLE tx) {
                  : RegOpenKeyExW(hive(t), path.c_str(), 0, access, &key.h);
   if (missing(code))
     return {};
+  if (code == ERROR_ACCESS_DENIED)
+    throw ReadDenied("缺少注册表读取权限：" + t.path);
   check(code);
   DWORD type = 0, size = 0;
   code = RegQueryValueExW(key.h, name.c_str(), nullptr, &type, nullptr, &size);
   if (missing(code))
     return {};
   check(code);
-  if (t.type == "REG" && type == REG_DWORD && size == 4) {
+  if (t.type == "REG" && type == REG_DWORD && size >= 1 &&
+      size <= sizeof(DWORD)) {
+    // Some existing DWM values have type REG_DWORD but a one-byte payload.
+    // The Windows DWORD representation is little endian. Zero-extend short
+    // values.
     DWORD v{};
     check(RegQueryValueExW(key.h, name.c_str(), nullptr, &type,
                            reinterpret_cast<BYTE *>(&v), &size));
@@ -192,7 +199,7 @@ void Cart::put(Selection s) {
   items_.insert_or_assign(s.id, s);
 }
 void Cart::remove(const std::string &id) { items_.erase(id); }
-Ticket Cart::review() const {
+Ticket Cart::review(Reader reader) const {
   Ticket t;
   std::map<std::wstring, Target, Less> unique;
   for (auto &pair : items_) {
@@ -205,8 +212,20 @@ Ticket Cart::review() const {
         throw std::runtime_error("选项冲突，请调整购物车：" + op.name);
     }
   }
-  for (auto &pair : unique)
-    t.changes.push_back({pair.second, readTarget(pair.second)});
+  std::set<std::wstring, Less> missingTasks;
+  for (auto &pair : unique) {
+    Delta delta{pair.second, reader(pair.second)};
+    if (delta.missingTask())
+      missingTasks.insert(pair.first);
+    t.changes.push_back(std::move(delta));
+  }
+  for (auto &item : t.items)
+    if (!item.targets.empty() &&
+        std::all_of(item.targets.begin(), item.targets.end(), [&](auto &op) {
+          return op.type == "TASK" &&
+                 missingTasks.count(wide(op.path) + L"\n" + wide(op.name));
+        }))
+      throw Unavailable(item.title + "：本机未安装对应计划任务");
   return t;
 }
 void Cart::confirm(const Ticket &t, bool simulate) {
@@ -239,7 +258,7 @@ void Cart::confirm(const Ticket &t, bool simulate) {
           write(d.target, tx.h);
       }
       for (auto &d : t.changes) {
-        if (!isSystemOption(d.target) ||
+        if (d.missingTask() || !isSystemOption(d.target) ||
             effective(d.target, d.before) == d.target.desired)
           continue;
         if (readSystemOption(d.target) != d.before)

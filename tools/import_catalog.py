@@ -26,6 +26,27 @@ allowed = set('HAGS|OneDrive|Windows 11通知|交付优化|全局全屏优化（
 
 allowed.update('UWP应用程序在后台运行|全局通知|商店应用程序的自动更新|系统启动时自动更新驱动程序|减少视觉效果|外观|Wi-Fi感知|Windows 10风格的上下文菜单|在“创建”菜单中添加脚本和 REG 文件|锁屏|搜索中的互联网结果|文本和手写输入收集|活动记录|电源限制|LargeSystemCache|KeyboardDataQueueSize|MouseDataQueueSize|SystemResponsiveness|NetworkThrottlingIndex|Win32PrioritySeparation|锁定中断路由|8.3文件名约定|打印服务|索引|SysMain（预取，Superfetch...）'.split('|'))
 
+reviewed_registry = {
+    '注册表/NTFS最后访问更新时间',
+    '注册表/更新存储',
+    '注册表/自动维护',
+    '自定义/开始菜单中的推荐应用_2',
+    '自定义/步骤记录器',
+    '应用程序移除/防止自动安装MS Teams',
+    '遥测/退出Windows隐私同意',
+    '遥测/应用程序影响遥测',
+    '注册表/计划诊断',
+}
+reviewed_tasks = {
+    '任务/与 HDD 相关的任务',
+    '任务/Windows Insider 任务（Flighting）',
+    '任务/诊断任务',
+    '遥测/提高性能的应用程序提醒',
+    '遥测/应用程序影响遥测代理任务',
+    '遥测/CEIP 任务',
+    '遥测/CEIP 数据更新器',
+}
+
 def fields(row):
     return [c.strip().strip('`') for c in row.strip('|').split('|')]
 
@@ -59,7 +80,7 @@ for path in sorted(root.glob('*/*/fun.md')):
     compiled = []
     try:
         privacy = category == '遥测' and (name.startswith(('应用程序对','应用程序与')) or name in {'定向广告和营销','传感器','Windows位置服务','云同步','Visual Studio遥测','Net 远程监控','PowerShell 远程监控'})
-        if not rows or not (privacy or name in allowed and category in ('基础','自定义','注册表','占位','中断')):
+        if not rows or not (key in reviewed_registry or privacy or name in allowed and category in ('基础','自定义','注册表','占位','中断')):
             raise ValueError()
         for row in rows:
             _, kind, target, variants = fields(row)
@@ -83,7 +104,7 @@ for path in sorted(root.glob('*/*/fun.md')):
                     labeled=': ' in val
                     val=val.split(': ')[-1]
                     # Queue size and MMCSS combo payloads are hex in the export.
-                    base=16 if re.search('[a-fA-Fx]',val) or labeled and category=='占位' else 10
+                    base=16 if value_name == 'NtfsDisableLastAccessUpdate' or re.search('[a-fA-Fx]',val) or labeled and category=='占位' else 10
                     val=str(int(val,base))
                     if not 0<=int(val)<=0xffffffff: raise ValueError()
                 elif kind[1]=='REG_SZ' and name=='上下文菜单出现的延迟': val=val.split(': ')[-1]
@@ -105,7 +126,7 @@ for path in sorted(root.glob('*/*/fun.md')):
         guid=re.search(r'方案 `([0-9a-f-]{36})`',rows[0])[1]
         modes,reason=['ACTIVATE'],''
         commands.append(record(key,'ACTIVATE','Windows 电源管理','活动方案','POWER','{'+guid+'}'))
-    if category == '任务' and name in {'XBOX','地图和位置','Microsoft 同步','安装和卸载语言','自动性能检查','清理任务','远程控制','分析任务','通知任务','自动检测代理'}:
+    if key in reviewed_tasks or category == '任务' and name in {'XBOX','地图和位置','Microsoft 同步','安装和卸载语言','自动性能检查','清理任务','远程控制','分析任务','通知任务','自动检测代理'}:
         steps=[]
         for row in rows:
             _,kind,target,variants=fields(row)
@@ -188,7 +209,9 @@ for line in (root/'服务/服务清单.md').read_text('utf-8').splitlines():
             modes,reason='AUTO,MANUAL,DISABLED,DEFAULT',''
             for mode,val in zip(modes.split(','),['2','3','4',re.search(r'\((\d)\)',default)[1]]):
                 commands.append(record(key,mode,'Windows 服务',name,'SERVICE',val))
-        elif w10 == w11 == '—' and default in {'Auto(2)','Manual(3)'}:
+        elif w10 == w11 == '—' and (default in {'Auto(2)','Manual(3)'} or
+              default == 'Disabled(4)' and name in {'AppVClient','DialogBlockingService','NetTcpPortSharing',
+              'RemoteAccess','RemoteRegistry','shpamsvc','ssh-agent','tzautoupdate','UevAgentService'}):
             modes,reason='DEFAULT',''
             commands.append(record(key,'DEFAULT','Windows 服务',name,'RESTORE_SERVICE',default[-2]))
         elif '是' in (w10,w11): reason='导出标记 Windows 10 或 11 阻止修改；仅供查阅'
