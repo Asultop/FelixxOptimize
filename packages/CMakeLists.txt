@@ -1,0 +1,7 @@
+foreach(package IN ITEMS AsulGaming AsulDelivery AsulStorage AsulBrowser)
+  add_library(${package} STATIC ${package}/profile.cpp)
+  target_link_libraries(${package} PUBLIC Asul::RegistryManager)
+  target_include_directories(${package} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+endforeach()
+add_library(AsulProfiles STATIC profiles.cpp)
+target_link_libraries(AsulProfiles PUBLIC AsulGaming AsulDelivery AsulStorage AsulBrowser)
