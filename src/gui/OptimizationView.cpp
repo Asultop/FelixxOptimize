@@ -12,6 +12,7 @@ const std::vector<std::string> groups = {
     "安全性", "中断",   "BIOS",   "占位",         "PRO 功能"};
 struct Browser {
   std::string category = "基础", lastQuery;
+  int subgroup = 0;
   unsigned revision = 0;
   std::map<std::string, OptionState> cache;
   std::map<std::string, std::string> drafts;
@@ -89,6 +90,7 @@ void showDetail(const Option &o, OptionState current) {
                      for (auto &line :
                           std::vector<std::pair<std::string, std::string>>{
                               {"title", o.name},
+                              {"group", o.subcategory},
                               {"body", o.detail},
                               {"function", o.function},
                               {"local", "本机：" + (current.error.empty()
@@ -305,7 +307,11 @@ void optimizationView(eui::Ui &ui, felixx::Cart &cart, unsigned revision,
               .theme(colors, b.category == cat)
               .text(cat)
               .onClick([&b, cat] {
+                if (b.category == cat)
+                  return;
                 b.category = cat;
+                b.search.set("");
+                b.subgroup = 0;
                 b.offset.set(0);
                 b.picker = nullptr;
               })
@@ -313,9 +319,46 @@ void optimizationView(eui::Ui &ui, felixx::Cart &cart, unsigned revision,
         }
       })
       .build();
+  std::vector<std::string> subgroups;
+  bool ungrouped = false;
+  for (const auto &option : catalog()) {
+    if (option.category != b.category)
+      continue;
+    if (option.subcategory.empty())
+      ungrouped = true;
+    else if (std::find(subgroups.begin(), subgroups.end(),
+                       option.subcategory) == subgroups.end())
+      subgroups.push_back(option.subcategory);
+  }
+  std::sort(subgroups.begin(), subgroups.end());
+  const bool hasGroups = !subgroups.empty();
+  if (ungrouped)
+    subgroups.push_back("");
+  const float groupWidth =
+      hasGroups ? std::min(210.f, width * .32f) + 8.f : 0.f;
+  if (hasGroups) {
+    std::vector<std::string> labels{"全部子分类"};
+    for (auto &subgroup : subgroups)
+      labels.push_back(subgroup.empty() ? "未分组" : subgroup);
+    components::dropdown(ui, "options.subgroups." + b.category)
+        .position(left, top)
+        .size(groupWidth - 8, 34)
+        .theme(colors)
+        .items(labels)
+        .selected(b.subgroup)
+        .itemHeight(26)
+        .zIndex(12)
+        .accessibleName("子分类")
+        .onChange([&b](int index) {
+          b.subgroup = index;
+          b.offset.set(0);
+          b.picker = nullptr;
+        })
+        .build();
+  }
   components::input(ui, "options.search")
-      .position(left, top)
-      .size(width - 106, 34)
+      .position(left + groupWidth, top)
+      .size(width - groupWidth - 106, 34)
       .bind(b.search)
       .theme(colors)
       .placeholder("搜索当前分类")
@@ -334,12 +377,20 @@ void optimizationView(eui::Ui &ui, felixx::Cart &cart, unsigned revision,
     b.picker = nullptr;
   }
   std::vector<const Option *> visible;
-  for (auto &o : catalog())
-    if (o.category == b.category &&
-        (query.empty() || folded(o.name).find(query) != std::string::npos))
+  for (auto &o : catalog()) {
+    if (o.category != b.category ||
+        (b.subgroup > 0 && o.subcategory != subgroups.at(b.subgroup - 1)))
+      continue;
+    if (query.empty() || folded(o.name).find(query) != std::string::npos ||
+        folded(o.internalName).find(query) != std::string::npos ||
+        folded(o.summary).find(query) != std::string::npos ||
+        folded(o.driverId).find(query) != std::string::npos ||
+        folded(o.subcategory).find(query) != std::string::npos)
       visible.push_back(&o);
+  }
   const auto height = available - 45;
-  const auto listId = "rows." + b.category + "." + query;
+  const auto listId =
+      "rows." + b.category + "." + std::to_string(b.subgroup) + "." + query;
   if (visible.empty())
     text(ui, "empty", "没有匹配的条目", left, top + 64, width, 40, 16, muted);
   components::virtualList(ui, listId)

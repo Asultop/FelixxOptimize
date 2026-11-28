@@ -34,6 +34,24 @@ int main() {
     require(i != all.end());
     return *i;
   };
+  require(hags.subcategory == "游戏与图形" && hags.internalName == "HAGS");
+  int grouped = 0, fileCleaners = 0, customCleaners = 0;
+  for (const auto &entry : all) {
+    grouped += !entry.subcategory.empty();
+    if (entry.category != "清理")
+      continue;
+    require(!choose(entry, "SELECT").referenceOnly.empty());
+    if (entry.function.find("\n目录\n") != std::string::npos)
+      ++fileCleaners;
+    else
+      ++customCleaners;
+    if (entry.internalName == "TempFiles") {
+      require(entry.function.find("最短文件年龄（天）：1") !=
+              std::string::npos);
+      require(entry.function.find("排除：%TEMP%") != std::string::npos);
+    }
+  }
+  require(grouped == 311 && fileCleaners == 21 && customCleaners == 3);
   auto onState = inspect(hags, [](const Target &) -> Data { return "2"; });
   require(onState.current == "开启" && onState.matching.front() == "ON");
   auto missing = inspect(hags, [](const Target &) -> Data { return {}; });

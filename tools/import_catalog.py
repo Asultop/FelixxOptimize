@@ -1,4 +1,5 @@
 """Import structured BoosterX 2.4.2.4 descriptions. Never read the script sections."""
+import hashlib
 import json
 import re
 import sys
@@ -6,6 +7,18 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 out = Path(__file__).resolve().parents[1] / 'packages/AsulCatalog'
+# The Markdown export omitted cleanup rules. Read the matching retained resource as data.
+if len(sys.argv) > 2:
+    cleanup_path = Path(sys.argv[2])
+else:
+    matches = list((root.parent / '_rea/extracted').glob('*/BoosterX.Resources.Data.Json.CleanUp.json'))
+    if len(matches) != 1:
+        raise SystemExit('Pass the BoosterX 2.4.2.4 CleanUp.json resource as the second argument.')
+    cleanup_path = matches[0]
+cleanup_bytes = cleanup_path.read_bytes()
+if hashlib.sha256(cleanup_bytes).hexdigest() != '34e57dd26732700e90e67bb179f201029f3c4d89f5a417a6fb9e2307e130f4a1':
+    raise ValueError('Unexpected cleanup resource version; review its schema before importing.')
+cleanup = {entry['name']: entry for entry in json.loads(cleanup_bytes.decode('utf-8-sig'))}
 metadata, commands, probes = [], [], []
 # Reviewed tweaks with declarative DWORD/string operations. Compile targets into
 # the binary. The public CLI accepts only a catalog id and a named mode.
@@ -39,6 +52,8 @@ for path in sorted(root.glob('*/*/fun.md')):
     summary=simple[1].strip() if simple else detail
     mode_labels=''
     raw_id=''
+    subcategory = field('子分类').split('（`')[0].strip()
+    internal_name = field('内部名称') or field('NVAPI 设置名（英文）') or field('内部 ID')
     rows = re.findall(r'^\| \d+ \| .*$', text, re.M)
     modes = sorted(set(re.findall(r'^- \*\*([A-Z0-9_]+)（', text, re.M)))
     compiled = []
@@ -129,7 +144,26 @@ for path in sorted(root.glob('*/*/fun.md')):
         choices=re.findall(r'`([^`]+)`',next(line for line in text.splitlines() if line.startswith('| 可选值 |')))
         modes=['ON','OFF'] if choices==['Enabled','Disabled'] else choices; editor='toggle' if modes==['ON','OFF'] else 'combo';reason='需厂商固件接口';function='AMI BIOS · '+field('BIOS 键名')
     elif category=='清理':
-        function=field('处理器类型').replace('`','');reason='导出仅提供清理处理器名称，缺少目标清单';modes=['SELECT'];editor='action'
+        spec = cleanup.pop(internal_name)
+        modes, editor = ['SELECT'], 'action'
+        function = field('处理器类型').replace('`', '')
+        paths = spec.get('paths', [])
+        if paths:
+            reason = '文件清理仅供预演'
+            lines = ['目录', *paths]
+            for attr, label in [('searchPattern', '匹配'), ('excludePatterns', '排除'),
+                                ('minAgeDays', '最短文件年龄（天）'), ('includeInsideFolders', '包含子目录'),
+                                ('deleteEmptyDirectories', '移除空目录'), ('requiredProcessesClosed', '需要关闭'),
+                                ('requiredServices', '相关服务'), ('serviceMode', '所需服务状态'),
+                                ('minimumWindowsBuild', '最低 Windows 构建'), ('riskLevel', '来源风险等级')]:
+                if attr in spec:
+                    v = spec[attr]
+                    if isinstance(v, list): v = '、'.join(v)
+                    if isinstance(v, bool): v = '是' if v else '否'
+                    lines.append(f'{label}：{v}')
+            function += '\n' + '\n'.join(lines)
+        else:
+            reason = '专用清理处理器仅供预演，资源未列出目标'
     if not detail: raise ValueError('Missing description: '+key)
     if reason:
         for row in rows:
@@ -137,7 +171,10 @@ for path in sorted(root.glob('*/*/fun.md')):
             if match:
                 kind,hive,subkey,value=match.groups();hive={'HKEY_LOCAL_MACHINE':'HKLM','HKEY_CURRENT_USER':'HKCU'}.get(hive,hive)
                 probes.append(record(key,hive+'\\'+subkey,'' if value=='/ve' else value,kind))
-    metadata.append(record(key,category,title,detail,','.join(modes),reason,editor,summary,icon,function,mode_labels,raw_id))
+    metadata.append(record(key,category,title,detail,','.join(modes),reason,editor,summary,icon,function,mode_labels,raw_id,subcategory,internal_name))
+
+if cleanup:
+    raise ValueError('Unmatched cleanup definitions: ' + ', '.join(cleanup))
 
 service_ids=set()
 for line in (root/'服务/服务清单.md').read_text('utf-8').splitlines():

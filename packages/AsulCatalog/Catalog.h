@@ -7,7 +7,7 @@
 namespace felixx {
 struct Option {
   std::string id, category, name, detail, modes, reason, editor, summary, icon,
-      function, labels, driverId;
+      function, labels, driverId, subcategory, internalName;
 };
 const std::vector<Option> &catalog();
 using Data = std::optional<std::string>;
