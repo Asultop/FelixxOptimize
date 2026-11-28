@@ -1,4 +1,5 @@
 #include "Catalog.h"
+#include "Power.h"
 #include <algorithm>
 #include <iostream>
 #include <set>
@@ -23,7 +24,7 @@ int main() {
                    .targets.empty());
     }
   }
-  require(services == 740 && addons == 7 && all.size() == 1075);
+  require(services == 740 && addons == 7 && all.size() == 1102);
   std::cout << enabled << " actionable catalog entries\n";
   const Option &hags = *std::find_if(
       all.begin(), all.end(), [](auto &e) { return e.id == "基础/HAGS"; });
@@ -35,9 +36,42 @@ int main() {
     return *i;
   };
   require(hags.subcategory == "游戏与图形" && hags.internalName == "HAGS");
+  const auto &game = option("Optimizer/EnableGamingMode");
+  Cart overlapping;
+  overlapping.put(choose(game, "ON"));
+  overlapping.put(choose(hags, "ON"));
+  auto fixture = [](const Target &) -> Data { return {}; };
+  require(overlapping.review(fixture).changes.size() == 4);
+  overlapping.put(choose(hags, "OFF"));
+  bool collision = false;
+  try {
+    overlapping.review(fixture);
+  } catch (const std::runtime_error &) {
+    collision = true;
+  }
+  require(collision);
+  const std::string balanced = "{381b4222-f694-41f0-9685-ff5bb260df2e}";
+  PowerPlan plan{balanced, "平衡", true};
+  auto active = activatePlan(plan).targets.front();
+  auto old = choose(option("电源管理/平衡"), "ACTIVATE").targets.front();
+  require(active.path == old.path && active.name == old.name &&
+          active.desired == old.desired);
+  Cart supplies;
+  for (auto supply : {"AC", "DC"})
+    supplies.put(editPower(plan, powerFields().front(), supply, "75"));
+  require(supplies.review(fixture).changes.size() == 2);
+  for (auto invalid : {"", "-1", "101", "3x", "4294967296"}) {
+    bool rejected = false;
+    try {
+      editPower(plan, powerFields().front(), "AC", invalid);
+    } catch (const std::invalid_argument &) {
+      rejected = true;
+    }
+    require(rejected);
+  }
   int grouped = 0, fileCleaners = 0, customCleaners = 0;
   for (const auto &entry : all) {
-    grouped += !entry.subcategory.empty();
+    grouped += entry.category != "Optimizer" && !entry.subcategory.empty();
     if (entry.category != "清理")
       continue;
     require(!choose(entry, "SELECT").referenceOnly.empty());

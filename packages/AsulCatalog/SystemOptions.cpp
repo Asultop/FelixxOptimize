@@ -1,3 +1,4 @@
+#include "Power.h"
 #include <windows.h>
 
 #include "SystemOptions.h"
@@ -123,7 +124,7 @@ Data task(const Target &t, const Data &change) {
 } // namespace
 Data nvidiaSetting(const Target &, const Data &);
 bool isSystemOption(const Target &t) {
-  return t.type == "NVDRS" || t.type == "POWER" ||
+  return t.type == "NVDRS" || t.type == "POWER" || t.type == "POWER_VALUE" ||
          (t.type == "SERVICE" || t.type == "RESTORE_SERVICE") ||
          t.type == "TASK";
 }
@@ -134,15 +135,8 @@ Data readSystemOption(const Target &t) {
     return service(t, {});
   if (t.type == "TASK")
     return task(t, {});
-  GUID *g{};
-  check(PowerGetActiveScheme(nullptr, &g));
-  wchar_t str[40]{};
-  StringFromGUID2(*g, str, 40);
-  LocalFree(g);
-  auto text = std::filesystem::path(str).u8string();
-  std::transform(text.begin(), text.end(), text.begin(),
-                 [](unsigned char ch) { return char(std::tolower(ch)); });
-  return text;
+  return readPower(t);
+
 }
 void writeSystemOption(const Target &t, const Data &value) {
   if (t.type == "NVDRS") {
@@ -159,8 +153,6 @@ void writeSystemOption(const Target &t, const Data &value) {
     task(t, value);
     return;
   }
-  GUID g{};
-  com(CLSIDFromString(std::filesystem::u8path(*value).c_str(), &g));
-  check(PowerSetActiveScheme(nullptr, &g));
+  writePower(t, value);
 }
 } // namespace felixx

@@ -2,6 +2,7 @@
 
 #include "Catalog.h"
 #include "SystemOptions.h"
+#include "Power.h"
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
@@ -12,6 +13,7 @@ namespace felixx {
 const std::vector<Option> &catalog() {
   static const std::vector<Option> data = {
 #include "options.inc"
+#include "optimizer_options.inc"
   };
   return data;
 }
@@ -21,6 +23,7 @@ Selection choose(const Option &opt, const std::string &mode) {
   };
   static const Op ops[] = {
 #include "operations.inc"
+#include "optimizer_operations.inc"
   };
   static const auto index = [] {
     std::map<std::pair<std::string, std::string>, std::vector<const Op *>>
@@ -266,6 +269,7 @@ void Cart::confirm(const Ticket &t, bool simulate) {
         writeSystemOption(d.target, d.target.desired);
         applied.push_back(&d);
       }
+      refreshActivePower(applied);
       if (!CommitTransaction(tx.h))
         check(GetLastError());
     } catch (const std::exception &e) {
@@ -281,6 +285,8 @@ void Cart::confirm(const Ticket &t, bool simulate) {
           message += "；回滚失败：" + d.target.name + " " + ex.what();
         }
       }
+      try { refreshActivePower(applied); }
+      catch (const std::exception &ex) { message += std::string("；重新加载电源计划失败：") + ex.what(); }
       throw std::runtime_error(message);
     }
   }

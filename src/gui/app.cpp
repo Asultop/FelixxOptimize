@@ -1,6 +1,8 @@
 #include "Catalog.h"
+#include "Guides.h"
 #include "Icons.h"
 #include "OptimizationView.h"
+#include "Power.h"
 #include "Profiles.h"
 #include "eui_neo.h"
 #include <AsulRegistryManager/PerfOptions.h>
@@ -70,6 +72,7 @@ struct ImageRow {
 struct State {
   bool dry = flag(L"--dry-run");
   int tab = flag(L"--viewer") ? 1 : 0;
+  int guide = 0;
   Cart cart;
   std::weak_ptr<Ticket> reviewing;
   std::string status;
@@ -157,6 +160,16 @@ std::vector<std::string> reviewLines(const Ticket &ticket) {
     }
     for (auto &t : item.targets) {
       auto before = snapshot(t);
+      if (t.type == "POWER" || t.type == "POWER_VALUE") {
+        auto previous = display(before);
+        if (t.type == "POWER") {
+          for (auto &p : powerPlans())
+            if (p.id == previous)
+              previous = p.name;
+        }
+        add(item.title, previous, item.mode);
+        continue;
+      }
       if (item.id.rfind("ifeo/", 0) == 0) {
         auto level = [](const Data &value) -> std::string {
           if (!value)
@@ -483,6 +496,168 @@ void templates(eui::Ui &ui, State &s, float x, float w, float h) {
       [&s, item] { s.cart.remove(item.id); }, false,
       !s.cart.items().count(item.id));
 }
+void guidePage(eui::Ui &ui, State &s, float x, float w) {
+  std::vector<std::string> titles;
+  for (auto &g : fpsGuides)
+    titles.push_back(g.title);
+  components::dropdown(ui, "guide.select")
+      .position(x, 118)
+      .size(w, 38)
+      .items(titles)
+      .selected(s.guide)
+      .theme(theme)
+      .popupZIndex(40)
+      .onChange([&s](int i) { s.guide = i; })
+      .build();
+  const auto &g = fpsGuides.at(s.guide);
+  label(ui, "guide.scope", std::string(g.metric) + "   ·   " + g.scope, x, 181,
+        w, 42, 17, muted);
+  label(ui, "guide.steps.heading", "操作步骤", x, 236, w, 32, 20, theme.text);
+  label(ui, "guide.steps", g.steps, x, 276, w, 74, 17, theme.text);
+  label(ui, "guide.check.heading", "如何验证", x, 357, w, 32, 20, theme.text);
+  label(ui, "guide.check", g.check, x, 397, w, 70, 17, theme.text);
+  btn(ui, "guide.source", g.source, x, 484, w, [&s, url = g.url] {
+    if (reinterpret_cast<INT_PTR>(ShellExecuteA(nullptr, "open", url, nullptr,
+                                                nullptr, SW_SHOWNORMAL)) <= 32)
+      s.status = "无法打开来源网页";
+  });
+}
+struct PowerPage {
+  std::vector<PowerPlan> plans;
+  int selected = 0;
+  unsigned revision = UINT_MAX;
+  std::string error;
+  std::map<std::string, std::string> values, errors, drafts;
+  void loadValues() {
+    values.clear();
+    errors.clear();
+    drafts.clear();
+    if (plans.empty())
+      return;
+    for (auto &f : powerFields())
+      for (auto supply : {"AC", "DC"}) {
+        auto key = f.id + supply;
+        try {
+          values[key] =
+              readPower(powerTarget(plans.at(selected).id, f, supply)).value();
+        } catch (const std::exception &e) {
+          errors[key] = e.what();
+        }
+      }
+  }
+  void reload(unsigned next) {
+    auto previous = plans.empty() ? "" : plans.at(selected).id;
+    revision = next;
+    error.clear();
+    plans.clear();
+    selected = 0;
+    try {
+      plans = powerPlans();
+      auto find = [&](auto predicate) {
+        return std::find_if(plans.begin(), plans.end(), predicate);
+      };
+      auto i = find([&](auto &p) { return p.id == previous; });
+      if (i == plans.end())
+        i = find([](auto &p) { return p.active; });
+      if (i != plans.end())
+        selected = int(i - plans.begin());
+      if (plans.empty())
+        error = "未发现电源计划";
+      loadValues();
+    } catch (const std::exception &e) {
+      error = e.what();
+    }
+  }
+};
+void powerPage(eui::Ui &ui, State &s, float x, float w) {
+  auto &p = ui.state<PowerPage>("power.page");
+  if (p.revision != s.revision)
+    p.reload(s.revision);
+  btn(ui, "power.refresh", "刷新", x + w - 78, 112, 78,
+      [&p, &s] { p.reload(s.revision); });
+  if (!p.error.empty()) {
+    label(ui, "power.error", p.error, x, 118, w - 100, 38, 16, muted);
+    return;
+  }
+  std::vector<std::string> names;
+  for (auto &plan : p.plans)
+    names.push_back(plan.name + (plan.active ? "（当前）" : ""));
+  auto plan = p.plans.at(p.selected);
+  components::dropdown(ui, "power.plans")
+      .position(x, 112)
+      .size(w - 242, 36)
+      .theme(theme)
+      .items(names)
+      .selected(p.selected)
+      .popupZIndex(30)
+      .onChange([&p](int i) {
+        p.selected = i;
+        p.loadValues();
+      })
+      .build();
+  auto selection = activatePlan(plan);
+  auto staged = s.cart.items().find(selection.id);
+  bool pending = staged != s.cart.items().end() &&
+                 staged->second.targets.front().desired == plan.id;
+  btn(
+      ui, "power.activate", pending ? "撤销切换" : "设为活动计划", x + w - 232,
+      112, 145,
+      [&s, selection, pending, plan] {
+        if (pending || plan.active)
+          s.cart.remove(selection.id);
+        else
+          s.cart.put(selection);
+      },
+      pending, plan.active && staged == s.cart.items().end());
+  const float cw = (w - 240) / 2;
+  label(ui, "power.ac", "接通电源", x + 234, 179, cw, 30, 16, muted);
+  label(ui, "power.dc", "使用电池", x + 240 + cw, 179, cw, 30, 16, muted);
+  float y = 215;
+  for (auto &f : powerFields()) {
+    label(ui, "power.title." + f.id, f.title + "（" + f.unit + "）", x, y + 6,
+          225, 48, 16, theme.text);
+    int col = 0;
+    for (auto supply : {"AC", "DC"}) {
+      auto key = f.id + supply;
+      auto cell = "power." + plan.id + key;
+      float cx = x + 232 + col++ * (cw + 6);
+      if (p.errors.count(key)) {
+        label(ui, cell, p.errors.at(key), cx, y, cw, 50, 14, muted);
+        continue;
+      }
+      auto current = p.values.at(key);
+      auto target = powerTarget(plan.id, f, supply);
+      auto editId = "power/" + target.path + "/" + supply;
+      auto it = s.cart.items().find(editId);
+      auto value = p.drafts.count(key)          ? p.drafts.at(key)
+                   : it == s.cart.items().end() ? current
+                                                : it->second.mode;
+      components::input(ui, cell)
+          .position(cx, y)
+          .size(cw, 36)
+          .theme(theme)
+          .value(value)
+          .onChange([&s, &p, plan, f, supply, key, current,
+                     id = editId](const std::string &text) {
+            p.drafts[key] = text;
+            s.cart.remove(id);
+            try {
+              auto item = editPower(plan, f, supply, text);
+              if (item.mode != current)
+                s.cart.put(std::move(item));
+              s.status.clear();
+            } catch (const std::exception &e) {
+              s.status = e.what();
+            }
+          })
+          .build();
+    }
+    y += 60;
+  }
+  label(ui, "power.units", "闲置时间以秒为单位，0 表示永不。", x, y + 6, w, 40,
+        15, muted);
+}
+
 } // namespace
 const DslAppConfig &dslAppConfig() {
   static const auto c =
@@ -510,7 +685,9 @@ void compose(eui::Ui &ui, const eui::Screen &screen) {
       .subtitle("@AsulTop")
       .items({{"opt", "优化", 0, 0},
               {"apps", "应用", 0, 1},
-              {"profiles", "配置", 0, 2}})
+              {"profiles", "配置", 0, 2},
+              {"fps", "电竞 FPS", 0, 3},
+              {"power", "电源", 0, 4}})
       .selected(s.tab)
       .onChange([&s](int i) { s.tab = i; })
       .build();
@@ -520,22 +697,39 @@ void compose(eui::Ui &ui, const eui::Screen &screen) {
         .size(32, 32)
         .stream(s.brand)
         .build();
-  static const char *names[] = {"优化", "应用", "配置"};
+  static const char *names[] = {"优化", "应用", "配置", "电竞 FPS", "电源"};
   static const char *desc[] = {
       "按分类浏览调整项，选择模式后加入购物车。",
       "为 Image File Execution Options 中的应用设置 CPU 与 I/O 优先级。",
-      "选择配置模板或单项策略，加入本次调整。"};
+      "选择配置模板或单项策略，加入本次调整。",
+      "按游戏和硬件查找设置步骤、测量方法与官方来源。",
+      "查看电源计划，分别调整接电和电池配置。"};
   label(ui, "heading", names[s.tab], x, 24, w - 150, 40, 30, theme.text);
   label(ui, "subtitle", desc[s.tab], x, 72, w, 32, 16, muted);
   btn(
       ui, "apply", "应用 (" + std::to_string(s.cart.items().size()) + ")",
       x + w - 130, 24, 130, [&s] { review(s); }, true, s.cart.items().empty());
+  if (s.tab != 3) {
+    const int topic = s.tab == 4 ? 6 : s.tab == 1 ? 2 : 0;
+    btn(ui, "guide.link",
+        s.tab == 4   ? "电源模式指南"
+        : s.tab == 1 ? "窗口化游戏指南"
+                     : "帧时间测量指南",
+        x + w - 295, 24, 156, [&s, topic] {
+          s.guide = topic;
+          s.tab = 3;
+        });
+  }
   if (!s.tab)
     optimizationView(ui, s.cart, s.revision, s.status, x, w, h);
   else if (s.tab == 1)
     applications(ui, s, x, w, h);
-  else
+  else if (s.tab == 2)
     templates(ui, s, x, w, h);
+  else if (s.tab == 3)
+    guidePage(ui, s, x, w);
+  else
+    powerPage(ui, s, x, w);
   label(ui, "status", (s.dry ? "模拟模式   " : "") + s.status, x, h - 39, w, 37,
         14, muted);
 }

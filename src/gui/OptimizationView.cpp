@@ -7,7 +7,7 @@ using namespace felixx;
 const auto colors = components::theme::light();
 const auto muted = components::theme::pageVisuals(colors).subtitleColor;
 const std::vector<std::string> groups = {
-    "基础",   "自定义", "注册表", "电源管理",     "NVIDIA",
+    "基础",   "Optimizer", "自定义", "注册表", "电源管理",     "NVIDIA",
     "清理",   "服务",   "任务",   "应用程序移除", "遥测",
     "安全性", "中断",   "BIOS",   "占位",         "PRO 功能"};
 struct Browser {
@@ -42,6 +42,7 @@ unsigned glyph(const Option &o) {
   static const std::map<std::string, unsigned> icons = {
       {"基础", 0xE713},
       {"NVIDIA", 0xE7F4},
+      {"Optimizer", 0xE9E9},
       {"自定义", 0xE771},
       {"注册表", 0xE943},
       {"电源管理", 0xE945},

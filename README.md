@@ -92,3 +92,23 @@ NVIDIA 项通过固定版本的 NVIDIA NVAPI SDK 读取驱动基础配置文件�
 ```
 
 使用 `FelixxOptimize_CLI.exe --inspect "自定义/外观" --dry-run --format json` 可只读查询条目的本机状态。省略 ID 会检查整个目录。任务组允许跳过未安装的任务，预览中列明跳过的成员；整组缺失时无法应用。驱动未提供设置、服务未安装和读取权限不足分别显示具体原因。
+## 电竞 FPS、电源与 Optimizer
+
+桌面版的「电竞 FPS」提供 8 篇可离线阅读的操作指南，每篇附有适用设备、操作步骤、复测方法和官方原文。「优化」「应用」「配置」「电源」页顶部可跳到相应指南。游戏内专用选项由玩家在对应游戏中调整。
+
+「优化 → Optimizer」收录 27 个 Windows 设置，支持按子分类、关键字筛选。控件读取本机状态；组合设置可同时覆盖多个值。选择后点击「应用」核对，再确认写入。设置映射与教程来源见 [来源和覆盖范围](docs/fps-optimizer.md)。
+
+「电源」通过 AsulPowerSettingsAPI 列出本机已安装的计划。选择下拉项可浏览该计划，点击「设为活动计划」会把切换加入购物车。接电和电池分别支持最高处理器状态（百分比）、显示器关闭、睡眠及休眠超时（秒，0 表示永不）。设备缺少某项时显示读取结果。电源页的高级计划设置与 Windows 设置里的电源模式选择器是两个独立入口。
+
+```powershell
+.\FelixxOptimize.exe --dry-run
+.\FelixxOptimize_CLI.exe --guides --format json
+.\FelixxOptimize_CLI.exe --inspect Optimizer/EnableGamingMode --format json
+.\FelixxOptimize_CLI.exe --option Optimizer/EnableGamingMode ON --dry-run --format json
+.\FelixxOptimize_CLI.exe --power --format json
+.\FelixxOptimize_CLI.exe --power inspect active --format json
+.\FelixxOptimize_CLI.exe --power set active cpu-maximum AC 95 --dry-run --format json
+.\FelixxOptimize_CLI.exe --power activate '{381b4222-f694-41f0-9685-ff5bb260df2e}' --dry-run --format json
+```
+
+`active` 可替换为 `--power` 输出的计划 ID。`--power inspect` 输出设置 ID、单位及 AC/DC 两个值。CLI 的 `set` 和 `activate` 在省略 `--dry-run` 时执行写入。

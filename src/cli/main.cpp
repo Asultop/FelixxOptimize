@@ -1,4 +1,6 @@
 #include "Catalog.h"
+#include "Guides.h"
+#include "Power.h"
 #include "Profiles.h"
 #include <AsulRegistryManager/Cli.h>
 #include <algorithm>
@@ -38,7 +40,9 @@ int wmain(int argc, wchar_t **argv) {
   std::vector<std::string> args;
   for (int i = 1; i < argc; i++)
     args.push_back(std::filesystem::path(argv[i]).u8string());
-  if (std::find(args.begin(), args.end(), "--catalog") == args.end() &&
+  if (std::find(args.begin(), args.end(), "--guides") == args.end() &&
+      std::find(args.begin(), args.end(), "--power") == args.end() &&
+      std::find(args.begin(), args.end(), "--catalog") == args.end() &&
       std::find(args.begin(), args.end(), "--option") == args.end() &&
       std::find(args.begin(), args.end(), "--inspect") == args.end())
     return asul::runCLI(argc, argv, felixx::profiles());
@@ -64,7 +68,82 @@ int wmain(int argc, wchar_t **argv) {
       pos.push_back(args[i]);
     }
     std::vector<std::string> rows;
-    if (pos.size() == 1 && pos[0] == "--catalog") {
+    if (pos.size() == 1 && pos[0] == "--guides") {
+      for (auto &g : felixx::fpsGuides)
+        rows.push_back(
+            json ? "{\"id\":" + quote(g.id) + ",\"title\":" + quote(g.title) +
+                       ",\"metric\":" + quote(g.metric) + ",\"scope\":" +
+                       quote(g.scope) + ",\"steps\":" + quote(g.steps) +
+                       ",\"check\":" + quote(g.check) + ",\"source\":" +
+                       quote(g.source) + ",\"url\":" + quote(g.url) + "}"
+                 : std::string(g.title) + "\n" + g.scope + "\n" + g.steps +
+                       "\n" + g.check + "\n" + g.url);
+    } else if (!pos.empty() && pos[0] == "--power") {
+      auto plans = felixx::powerPlans();
+      if (pos.size() == 1) {
+        for (auto &p : plans)
+          rows.push_back(
+              json ? "{\"id\":" + quote(p.id) + ",\"name\":" + quote(p.name) +
+                         ",\"active\":" + (p.active ? "true}" : "false}")
+                   : p.id + "  " + p.name + (p.active ? " *" : ""));
+      } else {
+        if (pos.size() < 3)
+          throw std::invalid_argument(
+              "Expected --power inspect|activate|set PLAN");
+        auto plan = std::find_if(plans.begin(), plans.end(), [&](auto &p) {
+          return (pos[2] == "active" && p.active) || p.id == pos[2];
+        });
+        if (plan == plans.end())
+          throw std::invalid_argument("Unknown power plan");
+        if (pos[1] == "inspect" && pos.size() == 3) {
+          for (auto &f : felixx::powerFields())
+            for (auto supply : {"AC", "DC"}) {
+              auto t = felixx::powerTarget(plan->id, f, supply);
+              felixx::Data current;
+              std::string error;
+              try {
+                current = felixx::readPower(t);
+              } catch (const std::exception &e) {
+                error = e.what();
+              }
+              rows.push_back(json ? "{\"field\":" + quote(f.id) +
+                                        ",\"title\":" + quote(f.title) +
+                                        ",\"supply\":" + quote(supply) +
+                                        ",\"unit\":" + quote(f.unit) +
+                                        ",\"value\":" + value(current) +
+                                        ",\"error\":" + quote(error) + "}"
+                                  : f.id + " " + supply + "  " +
+                                        current.value_or(error) + " " + f.unit);
+            }
+        } else {
+          felixx::Cart cart;
+          if (pos[1] == "activate" && pos.size() == 3)
+            cart.put(felixx::activatePlan(*plan));
+          else if (pos[1] == "set" && pos.size() == 6) {
+            auto &fields = felixx::powerFields();
+            auto field = std::find_if(fields.begin(), fields.end(),
+                                      [&](auto &f) { return f.id == pos[3]; });
+            if (field == fields.end())
+              throw std::invalid_argument("Unknown power field");
+            cart.put(felixx::editPower(*plan, *field, pos[4], pos[5]));
+          } else
+            throw std::invalid_argument(
+                "Expected --power inspect|activate PLAN or --power set PLAN "
+                "FIELD AC|DC VALUE");
+          auto ticket = cart.review();
+          for (auto &c : ticket.changes)
+            rows.push_back(
+                json ? "{\"plan\":" + quote(plan->id) +
+                           ",\"path\":" + quote(c.target.path) +
+                           ",\"name\":" + quote(c.target.name) +
+                           ",\"before\":" + value(c.before) +
+                           ",\"after\":" + value(c.target.desired) + "}"
+                     : c.target.path + " / " + c.target.name + "  " +
+                           value(c.before) + " -> " + value(c.target.desired));
+          cart.confirm(ticket, dry);
+        }
+      }
+    } else if (pos.size() == 1 && pos[0] == "--catalog") {
       for (auto &e : felixx::catalog())
         rows.push_back(json ? "{\"id\":" + quote(e.id) +
                                   ",\"displayName\":" + quote(e.name) +
