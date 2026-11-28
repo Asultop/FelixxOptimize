@@ -2,6 +2,7 @@
 // second. Use the EUI light theme, 8/16/24/32 spacing and one primary action
 // after preview.
 #include "Profiles.h"
+#include "TreeViewer.h"
 #include "eui_neo.h"
 #include <algorithm>
 #include <filesystem>
@@ -13,14 +14,14 @@
 namespace app {
 namespace {
 using namespace asul;
-bool isPreviewOnly() {
+bool hasFlag(const wchar_t* flag) {
   int count = 0;
   auto args = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!args)
-    return true;
+    return std::wstring(flag)==L"--dry-run";
   bool dry = false;
   for (int i = 1; i < count; ++i)
-    dry |= std::wstring(args[i]) == L"--dry-run";
+    dry |= std::wstring(args[i]) == flag;
   LocalFree(args);
   return dry;
 }
@@ -46,7 +47,7 @@ struct State {
   RegistryManager manager{windowsStore()};
   std::vector<Setting> settings = list();
   int profileIndex = 0, settingIndex = 0, choiceIndex = 0;
-  bool individual = false, readOnly = isPreviewOnly();
+  bool individual = false, readOnly = hasFlag(L"--dry-run"), viewer=hasFlag(L"--viewer");
   std::vector<Change> plan;
   std::string status;
   State() { preview(); }
@@ -123,17 +124,21 @@ void compose(eui::Ui &ui, const eui::Screen &screen) {
       .size(screen.width, screen.height)
       .color(theme.background)
       .build();
-  text("heading", "Felixx Optimize", 32, 24, width - 280, 40, 30, theme.text);
-  button("profiles", "配置模板", screen.width - 264, 24, 110, false,
-         !state.individual, [&state] {
+  text("heading", "Felixx Optimize", 32, 24, width - 380, 40, 30, theme.text);
+  button("profiles", "配置模板", screen.width - 384, 24, 110, false,
+         !state.viewer && !state.individual, [&state] {
+           state.viewer=false;
            state.individual = false;
            state.preview();
          });
-  button("options", "单项设置", screen.width - 144, 24, 112, false,
-         state.individual, [&state] {
+  button("options", "单项设置", screen.width - 264, 24, 112, false,
+         !state.viewer && state.individual, [&state] {
+           state.viewer=false;
            state.individual = true;
            state.preview();
          });
+  button("viewer", "注册表树", screen.width-144,24,112,false,state.viewer,[&state]{state.viewer=true;});
+  if(state.viewer){composeRegistryTree(ui,screen,state.readOnly);return;}
   text("mode", state.individual ? "单项设置" : "配置模板", 32, 92, width, 28,
        19, theme.text);
   if (!state.individual) {

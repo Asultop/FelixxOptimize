@@ -65,3 +65,14 @@ cmake -S . -B build -A x64 -DFETCHCONTENT_SOURCE_DIR_REGISTRY=C:/src/AsulRegistr
 每个 Asul 包都是独立 CMake 库。测试枚举全部模板，对比 JSON 中声明的操作和实际规划的改动，并核对默认模板。所有测试中的 CLI 写入命令都带 `--dry-run`。注册表 SDK 的写入分支另有可注入的内存后端测试。
 
 目录选项与取舍参考 [BoosterX 的游戏录制说明](https://wiki.boosterx.org/en/settings/basic/game-bar/)、[传递优化说明](https://wiki.boosterx.org/en/settings/basic/delivery-optimization/) 和 [Edge 后台模式说明](https://wiki.boosterx.org/en/settings/basic/edge-background-mode/)。各策略有单独的微软文档链接，见 `--get ID --format json` 的 `source` 字段。
+
+## 注册表树
+
+打开“注册表树”页，或运行 `FelixxOptimize.exe --viewer --dry-run`。展开 HKLM 可查看目录内的优化策略和 IFEO 程序项。选择值后，右侧显示完整路径、当前值和可选目标值。
+
+点击“重新扫描”刷新已有程序。输入 `.exe` 文件名并点击“添加程序项”，可预览 `程序名\PerfOptions\CpuPriorityClass` 和 `IoPriority`。普通模式下选择目标值并点击“确认应用”后写入，选择“恢复未配置”可删除单个值。
+
+```powershell
+.\FelixxOptimize_CLI.exe --ifeo-scan --format json
+.\FelixxOptimize_CLI.exe --ifeo-set 示例.exe IoPriority 1 --dry-run --format json
+```

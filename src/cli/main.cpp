@@ -1,5 +1,5 @@
 #include "Profiles.h"
 #include <AsulRegistryManager/Cli.h>
-int main(int argc, char **argv) {
+int wmain(int argc, wchar_t **argv) {
   return asul::runCLI(argc, argv, felixx::profiles());
 }
