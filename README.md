@@ -10,7 +10,7 @@ Windows x64 的 C++17 桌面优化工具。图形程序使用 EUI-NEO，同一�
 .\FelixxOptimize.exe --dry-run
 ```
 
-预览返回每项的 `before` 和 `after`，`null` 表示未配置。GUI 的 `--dry-run` 会锁定写入按钮。普通模式先显示差异，点击“确认应用”才写入，通常需要管理员权限。设置在预览后发生变化时，请重新预览。
+预览返回每项的 `before` 和 `after`，`null` 表示未配置。GUI 的 `--dry-run` 在核对窗口中模拟确认。普通模式先显示差异，点击“确定”才写入，通常需要管理员权限。设置在预览后发生变化时，请重新预览。
 
 ## 模板与开关
 
@@ -66,13 +66,21 @@ cmake -S . -B build -A x64 -DFETCHCONTENT_SOURCE_DIR_REGISTRY=C:/src/AsulRegistr
 
 目录选项与取舍参考 [BoosterX 的游戏录制说明](https://wiki.boosterx.org/en/settings/basic/game-bar/)、[传递优化说明](https://wiki.boosterx.org/en/settings/basic/delivery-optimization/) 和 [Edge 后台模式说明](https://wiki.boosterx.org/en/settings/basic/edge-background-mode/)。各策略有单独的微软文档链接，见 `--get ID --format json` 的 `source` 字段。
 
-## 注册表树
+## 优化与应用
 
-打开“注册表树”页，或运行 `FelixxOptimize.exe --viewer --dry-run`。展开 HKLM 可查看目录内的优化策略和 IFEO 程序项。选择值后，右侧显示完整路径、当前值和可选目标值。
+在左侧选择「优化」，按分类或名称找到导出中的条目。选择模式即加入购物车，同一选项再次选择会替换原选择。「配置」中的推荐模板和单项策略也可以加入同一个购物车。
 
-点击“重新扫描”刷新已有程序。输入 `.exe` 文件名并点击“添加程序项”，可预览 `程序名\PerfOptions\CpuPriorityClass` 和 `IoPriority`。普通模式下选择目标值并点击“确认应用”后写入，选择“恢复未配置”可删除单个值。
+点击右上角「应用」打开独立的核对窗口。列表给出选项、目标和前后值。滑到底部后可以确定或取消，短列表直接显示按钮。取消会保留购物车。核对期间可继续在主窗口添加项目，新加的项目留给下一次应用。对已在核对窗口里的项目重新作出选择，需要重新核对。注册表部分按事务提交，服务、计划任务和电源方案发生错误时按相反顺序尝试恢复，并报告恢复失败的项目。
+
+「应用」页扫描 64 位 HKLM 的 Image File Execution Options。支持重新扫描、按文件名添加程序以及从 PATH 解析图标。每行可以分别选择 CPU 和 I/O 的默认、低、中、高。低到高写入原始 DWORD 1、2、3，默认删除该字段，其他已有原始值可查看。程序读取的是策略值，实际调度结果由 Windows 决定。
 
 ```powershell
+.\FelixxOptimize.exe --viewer --dry-run
+.\FelixxOptimize_CLI.exe --catalog --format json
+.\FelixxOptimize_CLI.exe --option "基础/HAGS" ON --dry-run --format json
 .\FelixxOptimize_CLI.exe --ifeo-scan --format json
-.\FelixxOptimize_CLI.exe --ifeo-set 示例.exe IoPriority 1 --dry-run --format json
 ```
+
+目录编译进程序，包括 BoosterX 2.4.2.4 导出的 213 个调整项、740 条服务记录和 7 项 PRO 功能说明。可应用的注册表、服务、任务和电源模式使用本地 Windows 接口。服务项按导出的默认配置和系统限制提供操作，服务必须已安装。电源方案仅切换到已安装的对应方案。仅供预演的选项在核对时标明，当前清单含这类选项时仅接受模拟确认。无操作定义或依赖在线服务的条目显示来源说明。`--catalog` 的 `reason` 非空时，可据此判断执行范围。
+
+维护者可以用 `python tools/import_catalog.py <boosterx_export目录>` 更新编译用目录。生成器仅读取说明和结构化数据，构建与运行使用仓库内的目录文件。

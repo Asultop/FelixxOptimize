@@ -23,11 +23,8 @@ if(NOT EuiNeo_FOUND)
   FetchContent_MakeAvailable(eui_sdk)
   find_package(EuiNeo 0.6.5 EXACT REQUIRED CONFIG PATHS ${eui_sdk_SOURCE_DIR} NO_DEFAULT_PATH)
 endif()
-add_executable(FelixxOptimize WIN32 app.cpp TreeViewer.cpp ${EUI_APP_MAIN_SOURCE})
-target_link_libraries(FelixxOptimize PRIVATE AsulProfiles eui::neo)
+add_executable(FelixxOptimize WIN32 app.cpp Icons.cpp brand.rc ${EUI_APP_MAIN_SOURCE})
+target_link_libraries(FelixxOptimize PRIVATE AsulProfiles AsulCatalog eui::neo shell32 gdi32)
 if(MSVC)
   target_link_options(FelixxOptimize PRIVATE /ENTRY:mainCRTStartup)
 endif()
-
-
-

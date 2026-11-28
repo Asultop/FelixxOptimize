@@ -1,0 +1,232 @@
+#include <windows.h>
+
+#include "Catalog.h"
+#include "SystemOptions.h"
+#include <algorithm>
+#include <filesystem>
+#include <ktmw32.h>
+#include <stdexcept>
+namespace felixx {
+const std::vector<Option> &catalog() {
+  static const std::vector<Option> data = {
+#include "options.inc"
+  };
+  return data;
+}
+Selection choose(const Option &opt, const std::string &mode) {
+  struct Op {
+    const char *id, *mode, *path, *value, *type, *data;
+  };
+  static const Op ops[] = {
+#include "operations.inc"
+  };
+  Selection item{opt.id, opt.name, mode, {}};
+  if (!opt.reason.empty() && !mode.empty() &&
+      mode.find(',') == std::string::npos &&
+      ("," + opt.modes + ",").find("," + mode + ",") != std::string::npos) {
+    item.referenceOnly = opt.reason;
+    return item;
+  }
+  for (const auto &op : ops)
+    if (opt.id == op.id && mode == op.mode)
+      item.targets.push_back(
+          {op.path, op.value, op.type,
+           std::string(op.data) == "~" ? Data{} : Data{op.data}});
+  if (item.targets.empty())
+    throw std::invalid_argument("此条目或模式没有可应用的操作");
+  return item;
+}
+namespace {
+std::wstring wide(const std::string &s) {
+  return std::filesystem::u8path(s).wstring();
+}
+struct Key {
+  HKEY h{};
+  ~Key() {
+    if (h)
+      RegCloseKey(h);
+  }
+};
+struct Tx {
+  HANDLE h = CreateTransaction(nullptr, nullptr, 0, 0, 0, 0, nullptr);
+  ~Tx() {
+    if (h != INVALID_HANDLE_VALUE)
+      CloseHandle(h);
+  }
+};
+void check(LONG code) {
+  if (code)
+    throw std::runtime_error(
+        "Windows 错误 " + std::to_string(code) +
+        (code == ERROR_ACCESS_DENIED ? "（需要写入权限）" : ""));
+}
+bool missing(LONG code) {
+  return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND;
+}
+HKEY hive(const Target &t) {
+  if (t.path.rfind("HKLM\\", 0) == 0)
+    return HKEY_LOCAL_MACHINE;
+  if (t.path.rfind("HKCU\\", 0) == 0)
+    return HKEY_CURRENT_USER;
+  throw std::invalid_argument("未知注册表根");
+}
+Data read(const Target &t, HANDLE tx) {
+  Key key;
+  auto path = wide(t.path.substr(5)), name = wide(t.name);
+  auto access = KEY_QUERY_VALUE | KEY_WOW64_64KEY;
+  auto code = tx ? RegOpenKeyTransactedW(hive(t), path.c_str(), 0, access,
+                                         &key.h, tx, nullptr)
+                 : RegOpenKeyExW(hive(t), path.c_str(), 0, access, &key.h);
+  if (missing(code))
+    return {};
+  check(code);
+  DWORD type = 0, size = 0;
+  code = RegQueryValueExW(key.h, name.c_str(), nullptr, &type, nullptr, &size);
+  if (missing(code))
+    return {};
+  check(code);
+  if (t.type == "REG" && type == REG_DWORD && size == 4) {
+    DWORD v{};
+    check(RegQueryValueExW(key.h, name.c_str(), nullptr, &type,
+                           reinterpret_cast<BYTE *>(&v), &size));
+    return std::to_string(v);
+  }
+  if (t.type == "REG_BINARY" && type == REG_BINARY && size <= 65536) {
+    std::vector<BYTE> v(size);
+    check(
+        RegQueryValueExW(key.h, name.c_str(), nullptr, &type, v.data(), &size));
+    std::string hex;
+    for (auto byte : v) {
+      hex += "0123456789abcdef"[byte / 16];
+      hex += "0123456789abcdef"[byte % 16];
+    }
+    return hex;
+  }
+  if (t.type == "REG_SZ" && type == REG_SZ && size % 2 == 0 && size <= 65536) {
+    std::wstring v(size / 2 + 1, 0);
+    check(RegQueryValueExW(key.h, name.c_str(), nullptr, &type,
+                           reinterpret_cast<BYTE *>(v.data()), &size));
+    while (!v.empty() && !v.back())
+      v.pop_back();
+    return std::filesystem::path(v).u8string();
+  }
+  throw std::runtime_error("注册表值类型不匹配：" + t.name);
+}
+void write(const Target &t, HANDLE tx) {
+  Key key;
+  auto path = wide(t.path.substr(5)), name = wide(t.name);
+  check(RegCreateKeyTransactedW(hive(t), path.c_str(), 0, nullptr, 0,
+                                KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr,
+                                &key.h, nullptr, tx, nullptr));
+  if (!t.desired) {
+    check(RegDeleteValueW(key.h, name.c_str()));
+    return;
+  }
+  if (t.type == "REG") {
+    DWORD v = std::stoul(*t.desired);
+    check(RegSetValueExW(key.h, name.c_str(), 0, REG_DWORD,
+                         reinterpret_cast<BYTE *>(&v), 4));
+  } else if (t.type == "REG_BINARY") {
+    std::vector<BYTE> v;
+    for (size_t i = 0; i < t.desired->size(); i += 2)
+      v.push_back(
+          static_cast<BYTE>(std::stoul(t.desired->substr(i, 2), nullptr, 16)));
+    check(RegSetValueExW(key.h, name.c_str(), 0, REG_BINARY, v.data(),
+                         DWORD(v.size())));
+  } else {
+    auto v = wide(*t.desired);
+    check(RegSetValueExW(key.h, name.c_str(), 0, REG_SZ,
+                         reinterpret_cast<const BYTE *>(v.c_str()),
+                         DWORD(2 * (v.size() + 1))));
+  }
+}
+struct Less {
+  bool operator()(const std::wstring &a, const std::wstring &b) const {
+    return CompareStringOrdinal(a.data(), int(a.size()), b.data(),
+                                int(b.size()), TRUE) == CSTR_LESS_THAN;
+  }
+};
+} // namespace
+Data readTarget(const Target &t) {
+  return isSystemOption(t) ? readSystemOption(t) : read(t, nullptr);
+}
+void Cart::put(Selection s) {
+  s.revision = ++revision_;
+  items_.insert_or_assign(s.id, s);
+}
+void Cart::remove(const std::string &id) { items_.erase(id); }
+Ticket Cart::review() const {
+  Ticket t;
+  std::map<std::wstring, Target, Less> unique;
+  for (auto &pair : items_) {
+    t.items.push_back(pair.second);
+    for (auto &op : pair.second.targets) {
+      auto id = wide(op.path) + L"\n" + wide(op.name);
+      auto [it, added] = unique.emplace(id, op);
+      if (!added &&
+          (it->second.desired != op.desired || it->second.type != op.type))
+        throw std::runtime_error("选项冲突，请调整购物车：" + op.name);
+    }
+  }
+  for (auto &pair : unique)
+    t.changes.push_back({pair.second, readTarget(pair.second)});
+  return t;
+}
+void Cart::confirm(const Ticket &t, bool simulate) {
+  if (!simulate)
+    for (const auto &item : t.items)
+      if (!item.referenceOnly.empty())
+        throw std::runtime_error("请先移出仅供预演的选项：" + item.title);
+  // Keep the review snapshot immutable. Skip applying a superseded snapshot.
+  for (auto &item : t.items) {
+    auto it = items_.find(item.id);
+    if (it == items_.end() || it->second.revision != item.revision)
+      throw std::runtime_error("已核对的选项发生变更，请重新打开核对窗口。");
+  }
+  for (auto &d : t.changes)
+    if (readTarget(d.target) != d.before)
+      throw std::runtime_error("当前值发生变更，请重新核对：" + d.target.name);
+  if (!simulate) {
+    Tx tx;
+    if (tx.h == INVALID_HANDLE_VALUE)
+      check(GetLastError());
+    std::vector<const Delta *> applied;
+    applied.reserve(t.changes.size());
+    try {
+      for (auto &d : t.changes) {
+        if (isSystemOption(d.target))
+          continue;
+        if (read(d.target, tx.h) != d.before)
+          throw std::runtime_error("策略已改变：" + d.target.name);
+        if (d.before != d.target.desired)
+          write(d.target, tx.h);
+      }
+      for (auto &d : t.changes) {
+        if (!isSystemOption(d.target) || d.before == d.target.desired)
+          continue;
+        if (readSystemOption(d.target) != d.before)
+          throw std::runtime_error("系统选项已改变：" + d.target.name);
+        writeSystemOption(d.target, d.target.desired);
+        applied.push_back(&d);
+      }
+      if (!CommitTransaction(tx.h))
+        check(GetLastError());
+    } catch (const std::exception &e) {
+      std::string message = e.what();
+      for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
+        auto &d = **it;
+        try {
+          if (readSystemOption(d.target) != d.target.desired)
+            throw std::runtime_error("值已改变");
+          writeSystemOption(d.target, d.before);
+        } catch (const std::exception &ex) {
+          message += "；回滚失败：" + d.target.name + " " + ex.what();
+        }
+      }
+      throw std::runtime_error(message);
+    }
+  }
+  for (auto &item : t.items)
+    items_.erase(item.id);
+}
+} // namespace felixx
