@@ -80,14 +80,16 @@ OptionState inspect(const Option &o, Reader reader) {
       state.current = state.raw.empty() ? "未配置" : state.raw;
     else if (!state.matching.empty()) {
       // Controls and the current-value label must agree when modes are aliases.
-      for (auto &preferred : {"DEFAULT", "OFF", "ON"}) {
-        auto i =
-            std::find(state.matching.begin(), state.matching.end(), preferred);
-        if (i != state.matching.end()) {
-          std::rotate(state.matching.begin(), i, i + 1);
-          break;
-        }
-      }
+      const char *preferred = o.editor == "toggle" ? "ON" : "DEFAULT";
+      if (o.editor == "toggle" &&
+          std::find(state.matching.begin(), state.matching.end(), preferred) ==
+              state.matching.end())
+        preferred = "OFF";
+      auto i =
+          std::find(state.matching.begin(), state.matching.end(), preferred);
+      if (i != state.matching.end())
+        std::rotate(state.matching.begin(), i, i + 1);
+
       state.current = modeLabel(o, state.matching.front());
     } else if (current.size() == 1) {
       state.current = current.begin()->second.value_or("未配置");

@@ -35,7 +35,7 @@ int main() {
     return *i;
   };
   auto onState = inspect(hags, [](const Target &) -> Data { return "2"; });
-  require(onState.current == "开启");
+  require(onState.current == "开启" && onState.matching.front() == "ON");
   auto missing = inspect(hags, [](const Target &) -> Data { return {}; });
   require(missing.current == "未配置" && missing.matching.empty());
   auto failed = inspect(
