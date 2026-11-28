@@ -19,7 +19,7 @@ if(NOT EuiNeo_FOUND)
     endif()
   endif()
   FetchContent_Declare(eui_sdk URL "${sdk_url}" TIMEOUT 90 INACTIVITY_TIMEOUT 20
-    URL_HASH SHA256=7323419e27f4495ff9435a226360b854fb3f9998d24ab384d4faaaafe571fb65a)
+    URL_HASH SHA256=7323419e27f4495ff9435a226360b854fb3f9998d24ab384d4faaafe571fb65a)
   FetchContent_MakeAvailable(eui_sdk)
   find_package(EuiNeo 0.6.5 EXACT REQUIRED CONFIG PATHS ${eui_sdk_SOURCE_DIR} NO_DEFAULT_PATH)
 endif()
@@ -28,5 +28,6 @@ target_link_libraries(FelixxOptimize PRIVATE AsulProfiles eui::neo)
 if(MSVC)
   target_link_options(FelixxOptimize PRIVATE /ENTRY:mainCRTStartup)
 endif()
+
 
 
